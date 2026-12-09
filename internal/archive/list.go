@@ -37,9 +37,15 @@ func (r *Registry) List(ctx context.Context, path string, f Format, max int) (Li
 // ListPassword is List for a protected archive. It returns ErrPasswordRequired
 // or ErrBadPassword when the password is the problem.
 func (r *Registry) ListPassword(ctx context.Context, path string, f Format, max int, pw string) (ListResult, error) {
+	if f == Zip {
+		return listZip(path, max)
+	}
 	b, err := r.resolve(f, OpList, pw != "")
 	if err != nil {
 		return ListResult{}, err
+	}
+	if f.IsTar() {
+		return listTar(ctx, path, f, max)
 	}
 	if b.Kind == "stream" {
 		name := StripExt(filepath.Base(path))
@@ -49,12 +55,8 @@ func (r *Registry) ListPassword(ctx context.Context, path string, f Format, max 
 	var args []string
 	var parse func(io.Reader, emitFunc) error
 	switch b.Kind {
-	case "tar":
-		args, parse = []string{"-tvf", path, "--quoting-style=literal"}, parseGNUTar
 	case "bsdtar":
 		args, parse = []string{"-tvf", path}, parseBSDTar
-	case "unzip":
-		args, parse = []string{"-Z", "-l", path}, parseZipInfo
 	case "7z":
 		args, parse = []string{"l", "-slt", "--", path}, parse7z
 	case "unrar":
@@ -110,30 +112,6 @@ func newScanner(r io.Reader) *bufio.Scanner {
 	return s
 }
 
-var gnuTarRe = regexp.MustCompile(`^(\S{10})\s+(\S+)\s+(\S+)\s+(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2})(?::\d{2})?\s(.*)$`)
-
-func parseGNUTar(r io.Reader, emit emitFunc) error {
-	sc := newScanner(r)
-	for sc.Scan() {
-		line := sc.Text()
-		m := gnuTarRe.FindStringSubmatch(line)
-		if m == nil {
-			if line != "" && !emit(Entry{Path: line, IsDir: strings.HasSuffix(line, "/")}) {
-				return nil
-			}
-			continue
-		}
-		size, _ := strconv.ParseInt(m[3], 10, 64)
-		t, _ := time.Parse("2006-01-02 15:04", m[4]+" "+m[5])
-		path, link := splitLink(m[6], m[1][0])
-		e := Entry{Path: path, Size: size, ModTime: t, Mode: m[1], IsDir: m[1][0] == 'd', Link: link}
-		if !emit(e) {
-			return nil
-		}
-	}
-	return sc.Err()
-}
-
 func splitLink(rest string, kind byte) (path, link string) {
 	switch kind {
 	case 'l':
@@ -164,32 +142,6 @@ func parseBSDTar(r io.Reader, emit emitFunc) error {
 		size, _ := strconv.ParseInt(m[2], 10, 64)
 		path, link := splitLink(m[4], m[1][0])
 		if !emit(Entry{Path: path, Size: size, Mode: m[1], IsDir: m[1][0] == 'd', Link: link}) {
-			return nil
-		}
-	}
-	return sc.Err()
-}
-
-var zipInfoRe = regexp.MustCompile(`^(\S+)\s+\S+\s+\S+\s+(\d+)\s+\S+\s+\d+\s+\S+\s+(\S+)\s+(\d{2}:\d{2})\s(.*)$`)
-
-var zipInfoSkipRe = regexp.MustCompile(`^(Archive:|Zip file size:|Empty zipfile|\d+ files?, )`)
-
-func parseZipInfo(r io.Reader, emit emitFunc) error {
-	sc := newScanner(r)
-	for sc.Scan() {
-		line := sc.Text()
-		m := zipInfoRe.FindStringSubmatch(line)
-		if m == nil {
-			// Unknown rows are kept as raw entries so path validation still
-			// sees them; only known header/footer lines are dropped.
-			if line != "" && !zipInfoSkipRe.MatchString(line) && !emit(Entry{Path: line}) {
-				return nil
-			}
-			continue
-		}
-		size, _ := strconv.ParseInt(m[2], 10, 64)
-		t, _ := time.Parse("06-Jan-02 15:04", m[3]+" "+m[4])
-		if !emit(Entry{Path: m[5], Size: size, ModTime: t, Mode: m[1], IsDir: m[1][0] == 'd' || strings.HasSuffix(m[5], "/")}) {
 			return nil
 		}
 	}

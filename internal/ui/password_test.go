@@ -144,10 +144,11 @@ func TestCreateProtectedArchive(t *testing.T) {
 		}
 	}
 	press(m, "enter")
-	if m.cp.fields() != 5 {
+	// Rows for 7z: name, format, compress, dest, password, again.
+	if m.cp.fields() != 6 {
 		t.Fatal("password fields should appear for 7z")
 	}
-	press(m, "tab", "tab") // dest -> password
+	press(m, "tab", "tab", "tab") // format -> compress -> dest -> password
 	typeText(m, "s3cret")
 	press(m, "tab")
 	typeText(m, "different")

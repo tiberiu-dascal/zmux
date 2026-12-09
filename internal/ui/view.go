@@ -59,7 +59,21 @@ func (m *Model) View() string {
 		)
 		body = lipgloss.JoinHorizontal(lipgloss.Top, left, right)
 	}
-	return lipgloss.JoinVertical(lipgloss.Left, body, status)
+	return clampFrame(lipgloss.JoinVertical(lipgloss.Left, body, status), m.w, m.h)
+}
+
+// clampFrame keeps a frame within the terminal: every line at most w cells
+// wide, and at most h lines, with the last line (the status bar) kept. A frame
+// taller than the terminal scrolls the terminal and leaves stale rows behind.
+func clampFrame(s string, w, h int) string {
+	lines := strings.Split(s, "\n")
+	if len(lines) > h && h > 0 {
+		lines = append(lines[:h-1], lines[len(lines)-1])
+	}
+	for i, l := range lines {
+		lines[i] = truncateCells(l, w, "")
+	}
+	return strings.Join(lines, "\n")
 }
 
 func (m *Model) centered(box string) string {
@@ -96,7 +110,7 @@ func borderRole(focused bool) string {
 }
 
 func (m *Model) explorerLines(iw, ih int) []string {
-	lines := []string{m.st.accent.Render(fitLeft(m.cwd, iw))}
+	lines := []string{m.st.accent.Render(fitLeft(printable(m.cwd), iw))}
 	if len(m.entries) == 0 {
 		return append(lines, m.st.dim.Render("(empty)"))
 	}
@@ -107,7 +121,7 @@ func (m *Model) explorerLines(iw, ih int) []string {
 		if m.marks[e.Path] {
 			marker = "● "
 		}
-		name := e.Name
+		name := printable(e.Name)
 		if e.IsDir {
 			name += "/"
 		}
@@ -177,6 +191,16 @@ func (m *Model) previewContent() []string {
 		return []string{m.st.err.Render(pv.note)}
 	case pvProtected:
 		return m.protectedNote(pv)
+	case pvLarge:
+		return []string{
+			m.st.err.Render(fmt.Sprintf("Large archive (%s)", humanSize(pv.size))),
+			"",
+			"Listing it reads the whole file, which can take a long time",
+			"and keeps the CPU busy.",
+			"",
+			"Press " + m.keyHint(keymap.FocusPreview) + " to list its contents,",
+			"or " + m.keyHint(keymap.Search) + " to search them.",
+		}
 	case pvText:
 		out := make([]string, 0, len(pv.lines))
 		for _, l := range pv.lines {
@@ -190,9 +214,9 @@ func (m *Model) previewContent() []string {
 		var out []string
 		for _, e := range pv.dirs {
 			if e.IsDir {
-				out = append(out, m.st.dir.Render(e.Name+"/"))
+				out = append(out, m.st.dir.Render(printable(e.Name)+"/"))
 			} else {
-				out = append(out, m.st.base.Render(e.Name))
+				out = append(out, m.st.base.Render(printable(e.Name)))
 			}
 		}
 		return capNote(out, len(pv.dirs), pv.truncated, dim)
@@ -202,7 +226,7 @@ func (m *Model) previewContent() []string {
 			out = append(out, m.st.err.Render("🔒 Protected: names are visible, contents need a password"), "")
 		}
 		for _, e := range pv.entries {
-			name := e.Path
+			name := printable(e.Path)
 			size := ""
 			style := m.st.base
 			if e.IsDir {
@@ -243,7 +267,7 @@ func (m *Model) infoLines(iw, ih int) []string {
 	}
 	label := func(k, v string) string { return m.st.dim.Render(k+" ") + m.st.base.Render(v) }
 	lines := []string{
-		m.st.accent.Render(e.Name),
+		m.st.accent.Render(printable(e.Name)),
 		label("Type:", kind) + m.st.dim.Render("  ") + label("Size:", humanSize(e.Size)) + m.st.dim.Render("  ") + label("Perms:", e.Mode.String()),
 		label("Modified:", e.ModTime.Format("2006-01-02 15:04")),
 	}
@@ -263,6 +287,10 @@ func (m *Model) infoLines(iw, ih int) []string {
 }
 
 func (m *Model) statusBar() string {
+	right := ""
+	if n := len(m.marks); n > 0 {
+		right = fmt.Sprintf("%d marked ", n)
+	}
 	var left string
 	switch {
 	case m.op != nil:
@@ -275,16 +303,12 @@ func (m *Model) statusBar() string {
 		}
 		left = m.st.bar.Render(" ") + st.Render(m.status)
 	default:
-		left = m.st.bar.Render(" ") + m.hints()
+		left = m.st.bar.Render(" ") + m.hints(m.w-cellWidth(right)-1)
 	}
-	right := ""
-	if n := len(m.marks); n > 0 {
-		right = fmt.Sprintf("%d marked ", n)
-	}
-	gap := m.w - lipgloss.Width(left) - lipgloss.Width(right)
+	gap := m.w - cellWidth(left) - cellWidth(right)
 	if gap < 1 {
-		left = fit(left, m.w-lipgloss.Width(right)-1)
-		gap = m.w - lipgloss.Width(left) - lipgloss.Width(right)
+		left = fit(left, m.w-cellWidth(right)-1)
+		gap = m.w - cellWidth(left) - cellWidth(right)
 		if gap < 0 {
 			gap = 0
 		}
@@ -294,39 +318,73 @@ func (m *Model) statusBar() string {
 	return style.Width(m.w).Render(text)
 }
 
-func (m *Model) hints() string {
+// hints lists the keys worth showing in the status bar and keeps as many as
+// fit in w cells. Help and quit are always kept, at the end; the editing keys
+// before them are dropped first when space runs out.
+func (m *Model) hints(w int) string {
+	var parts, tail []string
+	add := func(key, text string) { parts = append(parts, m.barKeys(key, text)) }
 	if m.pvFocus && m.brActive() && m.br.tr != nil {
 		if m.br.searching {
-			return m.barKeys("enter", "jump") + "  " + m.barKeys("esc", "clear") + "  " + m.barKeys("↑/↓", "move")
+			add("enter", "jump")
+			add("esc", "clear")
+			add("↑/↓", "move")
+		} else {
+			add(m.keyHint(keymap.MoveDown)+"/"+m.keyHint(keymap.MoveUp), "move")
+			add(m.keyHint(keymap.Enter), "expand")
+			add(m.keyHint(keymap.Parent), "collapse")
+			add(m.keyHint(keymap.Search), "search")
+			add(m.keyHint(keymap.Extract), "extract entry")
+			add(m.keyHint(keymap.FocusExplorer), "explorer")
+			add(m.keyHint(keymap.Help), "help")
 		}
-		return m.barKeys(m.keyHint(keymap.MoveDown)+"/"+m.keyHint(keymap.MoveUp), "move") + "  " +
-			m.barKeys(m.keyHint(keymap.Enter), "expand") + "  " +
-			m.barKeys(m.keyHint(keymap.Parent), "collapse") + "  " +
-			m.barKeys(m.keyHint(keymap.Search), "search") + "  " +
-			m.barKeys(m.keyHint(keymap.Extract), "extract entry") + "  " +
-			m.barKeys(m.keyHint(keymap.FocusExplorer), "explorer") + "  " +
-			m.barKeys(m.keyHint(keymap.Help), "help")
-	}
-	if m.pvFocus {
-		return m.barKeys(m.keyHint(keymap.MoveDown)+"/"+m.keyHint(keymap.MoveUp), "scroll") + "  " +
-			m.barKeys(m.keyHint(keymap.FocusExplorer), "explorer") + "  " +
-			m.barKeys(m.keyHint(keymap.Help), "help") + "  " + m.barKeys(m.keyHint(keymap.Quit), "quit")
-	}
-	var parts []string
-	for _, h := range []struct {
-		a    keymap.Action
-		text string
-	}{
-		{keymap.MoveDown, "down"}, {keymap.Enter, "open"}, {keymap.Parent, "back"},
-		{keymap.ToggleMark, "mark"}, {keymap.Create, "create"}, {keymap.Extract, "extract"}, {keymap.Delete, "delete"},
-		{keymap.FocusPreview, "preview"},
-		{keymap.Settings, "settings"}, {keymap.Help, "help"}, {keymap.Quit, "quit"},
-	} {
-		if ks := m.keys.Keys(h.a); len(ks) > 0 {
-			parts = append(parts, m.barKeys(ks[0], h.text))
+	} else if m.pvFocus {
+		add(m.keyHint(keymap.MoveDown)+"/"+m.keyHint(keymap.MoveUp), "scroll")
+		add(m.keyHint(keymap.FocusExplorer), "explorer")
+		tail = append(tail, m.barKeys(m.keyHint(keymap.Help), "help"), m.barKeys(m.keyHint(keymap.Quit), "quit"))
+	} else {
+		for _, h := range []struct {
+			a    keymap.Action
+			text string
+		}{
+			{keymap.MoveDown, "down"}, {keymap.Enter, "open"}, {keymap.Parent, "back"},
+			{keymap.ToggleMark, "mark"}, {keymap.Create, "create"}, {keymap.Extract, "extract"},
+			{keymap.Delete, "delete"}, {keymap.FocusPreview, "preview"},
+		} {
+			if ks := m.keys.Keys(h.a); len(ks) > 0 {
+				add(ks[0], h.text)
+			}
+		}
+		for _, h := range []struct {
+			a    keymap.Action
+			text string
+		}{{keymap.Help, "help"}, {keymap.Quit, "quit"}} {
+			if ks := m.keys.Keys(h.a); len(ks) > 0 {
+				tail = append(tail, m.barKeys(ks[0], h.text))
+			}
 		}
 	}
-	return strings.Join(parts, m.st.bar.Render("  "))
+	return m.joinFit(parts, tail, w)
+}
+
+// joinFit joins the parts, followed by the tail, with the status bar's
+// separator. It drops parts from the end until the result fits in w cells;
+// if even the tail does not fit, it drops tail items from the end.
+func (m *Model) joinFit(parts, tail []string, w int) string {
+	sep := m.st.bar.Render("  ")
+	for t := len(tail); t >= 0; t-- {
+		for n := len(parts); n >= 0; n-- {
+			all := append(append([]string(nil), parts[:n]...), tail[:t]...)
+			s := strings.Join(all, sep)
+			if cellWidth(s) <= w {
+				return s
+			}
+			if n == 0 && t == 0 {
+				return ""
+			}
+		}
+	}
+	return ""
 }
 
 // barKeys renders a status-bar hint with the key in the accent colour.
@@ -339,7 +397,7 @@ func (m *Model) helpBox() string {
 		keymap.MoveDown: "move down", keymap.MoveUp: "move up", keymap.Parent: "parent directory",
 		keymap.Enter: "enter directory", keymap.First: "first entry", keymap.Last: "last entry",
 		keymap.HalfDown: "half page down", keymap.HalfUp: "half page up", keymap.ToggleMark: "toggle mark",
-		keymap.Create: "create archive", keymap.Extract: "extract archive / selected entry", keymap.Delete: "delete (permanent)",
+		keymap.Create: "create archive", keymap.Extract: "extract archive / selected entry", keymap.Delete: "move to trash", keymap.DeletePerm: "delete permanently",
 		keymap.FocusExplorer: "focus explorer", keymap.FocusPreview: "focus preview (browse archive)", keymap.Search: "search inside archive", keymap.Cancel: "cancel operation",
 		keymap.Help: "this help", keymap.Settings: "settings menu", keymap.Quit: "quit",
 	}
@@ -370,18 +428,19 @@ func (m *Model) createBox() string {
 		}
 		return l + body
 	}
+	row := p.row()
 	lines := []string{
 		m.st.accent.Render("Create archive"),
 		m.st.dim.Render("Sources: " + sourceSummary(p.sources)),
 		"",
-		field("Name:", p.focus == 0, p.name.View()),
+		field("Name:", row == rowName, p.name.View()),
 	}
 	cur := p.formats[p.sel]
 	dd := fmt.Sprintf("[ %-8s v ]", cur)
-	if p.focus == 1 {
+	if row == rowFormat {
 		dd = m.st.sel.Render(dd)
 	}
-	lines = append(lines, field("Format:", p.focus == 1, dd))
+	lines = append(lines, field("Format:", row == rowFormat, dd))
 	if p.open {
 		for i, f := range p.formats {
 			row := "  " + string(f)
@@ -397,11 +456,21 @@ func (m *Model) createBox() string {
 			lines = append(lines, "         "+style.Render(row))
 		}
 	}
-	lines = append(lines, field("Dest:", p.focus == 2, p.dest.View()))
+	if archive.SupportsStore(cur) {
+		state, note := "[ on ]", "compressed (smaller, slower)"
+		if p.store {
+			state, note = "[ off ]", "stored without compression (faster, larger)"
+		}
+		if row == rowCompress {
+			state = m.st.sel.Render(state)
+		}
+		lines = append(lines, field("Compress:", row == rowCompress, state+"  "+m.st.dim.Render(note)))
+	}
+	lines = append(lines, field("Dest:", row == rowDest, p.dest.View()))
 	if archive.SupportsPassword(cur) {
 		lines = append(lines,
-			field("Pass:", p.focus == 3, p.pw.View()),
-			field("Again:", p.focus == 4, p.pw2.View()),
+			field("Pass:", row == rowPass, p.pw.View()),
+			field("Again:", row == rowAgain, p.pw2.View()),
 		)
 		if p.pw.Value() != "" {
 			if w := m.reg.PasswordWarning(cur, archive.OpCreate); w != "" {

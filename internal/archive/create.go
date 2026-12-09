@@ -24,7 +24,16 @@ type CreateOpts struct {
 	Format    Format
 	Overwrite bool
 	Password  string // zip and 7z only
+	// Store writes entries without compression (zip and 7z only).
+	Store bool
+	// OnOutput, when set, is called with the private folder the archive is
+	// written in, before the tool starts. The tool may write a temporary file
+	// there before renaming it, so the folder's total size is what grows.
+	OnOutput func(workDir string)
 }
+
+// SupportsStore reports whether zmux can create f without compression.
+func SupportsStore(f Format) bool { return f == Zip || f == SevenZ }
 
 // FinalName returns Name with the format's extension ensured.
 func (o CreateOpts) FinalName() string {
@@ -101,6 +110,9 @@ func (r *Registry) Create(ctx context.Context, o CreateOpts) (string, error) {
 	}
 	defer os.RemoveAll(work)
 	tmp := filepath.Join(work, o.FinalName())
+	if o.OnOutput != nil {
+		o.OnOutput(work)
+	}
 
 	var args []string
 	stdin := stdinFor(b, o.Password, true)
@@ -117,6 +129,9 @@ func (r *Registry) Create(ctx context.Context, o CreateOpts) (string, error) {
 			stdin = list
 		}
 		head := []string{"-q", "-r", "-y", "-b", work}
+		if o.Store {
+			head = append(head, "-0")
+		}
 		if list != "" {
 			head = append(head, "-@")
 		}
@@ -127,6 +142,9 @@ func (r *Registry) Create(ctx context.Context, o CreateOpts) (string, error) {
 	case "7z":
 		names = followLinkedDirs(o.Sources, names)
 		head := []string{"a", "-y", "-bd"}
+		if o.Store {
+			head = append(head, "-mx=0")
+		}
 		if o.Password != "" {
 			head = append(head, "-p")
 			if o.Format == SevenZ {
@@ -294,4 +312,45 @@ func sedPattern(s string) string {
 
 func sedReplacement(s string) string {
 	return strings.NewReplacer(`\`, `\\`, "&", `\&`, ",", `\,`).Replace(s)
+}
+
+// SourceSize returns the total size of the regular files that an archive of
+// sources would contain. Folders reached through a symlinked source are
+// followed, as Create does; links inside folders are not counted.
+func SourceSize(ctx context.Context, sources []string) (int64, error) {
+	var total int64
+	for _, s := range sources {
+		root := s
+		if isSymlinkDir(s) {
+			root = evalOr(s)
+		}
+		fi, err := os.Stat(root)
+		if err != nil {
+			return 0, err
+		}
+		if !fi.IsDir() {
+			total += fi.Size()
+			continue
+		}
+		err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if d.Type().IsRegular() {
+				fi, err := d.Info()
+				if err != nil {
+					return err
+				}
+				total += fi.Size()
+			}
+			return nil
+		})
+		if err != nil {
+			return 0, err
+		}
+	}
+	return total, nil
 }

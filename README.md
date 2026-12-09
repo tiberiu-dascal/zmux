@@ -29,7 +29,8 @@ Run `zmux` with no arguments; it starts in the current directory.
 | `space` | mark / unmark entry |
 | `a` | create an archive from the marked entries (or the entry under the cursor) |
 | `x` | extract the archive under the cursor |
-| `d` | delete the marked entries (or the one under the cursor) permanently, after a Yes/No dialog (`y`/`n`, `h`/`l` to switch, `enter` to confirm; No is the default) |
+| `d` | move the marked entries (or the one under the cursor) to the trash, after a Yes/No dialog (`y`/`n`, `h`/`l` to switch, `enter` to confirm; No is the default) |
+| `D` | delete the marked entries (or the one under the cursor) permanently, after a Yes/No dialog that says it cannot be undone. A folder's contents are named in the dialog |
 | `p` / `e` | focus the preview pane / the explorer. On an archive, `p` opens its contents as a tree (see below); elsewhere `j`/`k`/`ctrl+d`/`ctrl+u`/`g`/`G` scroll the preview. The focused pane has an accent border |
 | `/` | search inside the archive under the cursor by file name |
 | `ctrl+c` | cancel the running operation (partial output is removed) |
@@ -38,11 +39,31 @@ Run `zmux` with no arguments; it starts in the current directory.
 | `q` | quit |
 
 Create, extract and delete run in a modal dialog with a spinner that blocks the
-explorer and preview until the operation finishes, then show the result
-("Archive created", "Extracted", "Deleted") with an OK button (`enter`/`esc`).
+explorer and preview until the operation finishes. Creating an archive also
+shows progress: for a store-only archive a bar with a percentage, the amount
+written, the speed and the time left; for a compressed one the amount written,
+the speed and the time elapsed (the size of compressed output cannot be known
+in advance, so there is no percentage). Then the dialog shows the result
+("Archive created", "Extracted", "Moved to trash") with an OK button (`enter`/`esc`).
 `ctrl+c` cancels while it runs. Failures (for example missing permissions) use
 the same kind of dialog and stay until acknowledged. Short messages in the
 status bar disappear on the next key press.
+
+`d` uses the freedesktop trash (`$XDG_DATA_HOME/Trash`, default
+`~/.local/share/Trash`), so a deleted file can be restored from your file
+manager. Files on another filesystem are moved with `gio trash` or `trash-put`
+when one is installed; otherwise the dialog reports the error and nothing is
+removed.
+
+File names and text are shown as they are, except where a terminal counts the
+width of the characters differently from the layout (some Thai and Devanagari
+text, some emoji sequences). Those lines show the non-ASCII characters as
+`\uXXXX` escapes so that the screen cannot break. Control characters are
+always shown as `^X` (for example `^[` for ESC).
+
+Zip and 7z archives can be created compressed (the default) or with
+**Compress** set to off. Store-only archives are written without compression,
+which is much faster for large folders but gives a larger file.
 
 Extraction goes into a new folder next to the archive, named after it with the
 archive extensions removed (`a.tar.zst` -> `a/`). If that folder exists, zmux
@@ -52,6 +73,10 @@ A source that is a symlink to a folder is archived with the folder's contents
 under the link's name (links found inside folders are kept as links).
 
 ## Browsing and searching an archive
+
+Archives of 200 MB or more are not listed when the cursor lands on them,
+because listing a compressed archive reads all of it. The preview says so;
+press `p` (or `/`) to list it.
 
 Press `p` on an archive to load its whole listing as a collapsible tree in the
 preview pane (the explorer keeps showing the disk):
@@ -144,7 +169,7 @@ half_page_down = "ctrl+f"
 
 Actions: `move_down`, `move_up`, `parent`, `enter`, `first`, `last`,
 `half_page_down`, `half_page_up`, `toggle_mark`, `create`, `extract`,
-`delete`, `focus_explorer`, `focus_preview`, `search`, `cancel`, `help`, `settings`,
+`delete`, `delete_permanent`, `focus_explorer`, `focus_preview`, `search`, `cancel`, `help`, `settings`,
 `quit`. An empty list (`extract = []`) leaves an action unbound.
 
 Key syntax: a single character (`j`, `G`, `?`), a named key (`enter`, `space`,
@@ -160,5 +185,8 @@ nearest 256- or 16-color values.
 ## Build
 
 ```
-CGO_ENABLED=0 go build -o zmux ./cmd/zmux
+CGO_ENABLED=0 go build -o dist/zmux ./cmd/zmux
+CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -o dist/zmux-darwin-arm64 ./cmd/zmux
 ```
+
+Compiled binaries go in `dist/`, which is git-ignored.

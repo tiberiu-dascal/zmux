@@ -7,10 +7,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
 
 	"zmux/internal/archive"
+	"zmux/internal/fs"
 )
 
 type opDoneMsg struct {
@@ -23,8 +26,9 @@ type opDoneMsg struct {
 	tries  int            // extract: wrong passwords so far
 	entry  string         // extract: a single entry, or "" for everything
 
-	count int      // delete: items removed
-	paths []string // delete: requested paths
+	count     int      // delete: items removed or moved to the trash
+	paths     []string // delete: requested paths
+	permanent bool     // delete: items were removed rather than trashed
 }
 
 func (m *Model) beginOp(kind, label string) (context.Context, bool) {
@@ -61,15 +65,28 @@ func (m *Model) startCreate(o archive.CreateOpts) tea.Cmd {
 	if !ok {
 		return nil
 	}
+	prog := newOpProgress(o.Store)
+	m.op.prog = prog
+	o.OnOutput = prog.setOutput
 	reg := m.reg
 	run := func() tea.Msg {
+		if o.Store {
+			// The total is only needed for the percentage; if it cannot be
+			// counted, the dialog shows bytes without one.
+			total, err := archive.SourceSize(ctx, o.Sources)
+			if err == nil {
+				prog.setTotal(total)
+			}
+		}
 		out, err := reg.Create(ctx, o)
 		return opDoneMsg{kind: "create", path: out, err: err}
 	}
-	return tea.Batch(m.spin.Tick, run)
+	return tea.Batch(m.spin.Tick, run, progressTick(m.op))
 }
 
-func (m *Model) askDelete() tea.Cmd {
+// askDelete opens the confirmation for the marked or selected entries. The
+// dialog says what will happen: a move to the trash, or a permanent removal.
+func (m *Model) askDelete(permanent bool) tea.Cmd {
 	paths := m.sources()
 	if len(paths) == 0 {
 		m.setErr("Nothing to delete")
@@ -81,10 +98,55 @@ func (m *Model) askDelete() tea.Cmd {
 			return nil
 		}
 	}
-	msg := "Permanently delete " + sourceSummary(paths) + "?"
-	m.confirm = confirmState{title: "Delete", msg: msg, del: paths}
+	desc := describeItems(paths)
+	c := confirmState{del: paths, permanent: permanent}
+	if permanent {
+		c.title = "Delete permanently"
+		c.msg = fmt.Sprintf("Permanently delete %s? This cannot be undone.", desc)
+	} else {
+		c.title = "Move to trash"
+		c.msg = fmt.Sprintf("Move %s to the trash? Items in the trash can be restored.", desc)
+	}
+	m.confirm = c
 	m.mode = modeConfirm
 	return nil
+}
+
+// describeItems names what a delete will touch, and says so for folders,
+// since their contents go with them.
+func describeItems(paths []string) string {
+	if len(paths) == 1 {
+		name := filepath.Base(paths[0])
+		if isDir(paths[0]) {
+			return fmt.Sprintf("the folder %q and everything inside it", name)
+		}
+		return fmt.Sprintf("%q", name)
+	}
+	dirs := 0
+	names := make([]string, 0, 3)
+	for i, p := range paths {
+		if isDir(p) {
+			dirs++
+		}
+		if i < 3 {
+			names = append(names, filepath.Base(p))
+		}
+	}
+	list := strings.Join(names, ", ")
+	if len(paths) > 3 {
+		list += ", …"
+	}
+	s := fmt.Sprintf("%d items (%s)", len(paths), list)
+	if dirs > 0 {
+		s += fmt.Sprintf(", including %d folder(s) with their contents", dirs)
+	}
+	return s
+}
+
+// isDir reports whether p itself is a folder; a symlink to one is not.
+func isDir(p string) bool {
+	fi, err := os.Lstat(p)
+	return err == nil && fi.IsDir()
 }
 
 // unsafeDelete reports why path must not be deleted from cwd, or "".
@@ -99,25 +161,36 @@ func unsafeDelete(path, cwd string) string {
 	return ""
 }
 
-func (m *Model) startDelete(paths []string) tea.Cmd {
+func (m *Model) startDelete(paths []string, permanent bool) tea.Cmd {
 	ctx, ok := m.beginOp("delete", sourceSummary(paths))
 	if !ok {
 		return nil
 	}
 	run := func() tea.Msg {
-		n := 0
-		for _, p := range paths {
-			if ctx.Err() != nil {
-				return opDoneMsg{kind: "delete", count: n, err: ctx.Err()}
-			}
-			if err := os.RemoveAll(p); err != nil {
-				return opDoneMsg{kind: "delete", count: n, err: err}
-			}
-			n++
+		var n int
+		var err error
+		if permanent {
+			n, err = removeAll(ctx, paths)
+		} else {
+			n, err = fs.Trash(ctx, paths)
 		}
-		return opDoneMsg{kind: "delete", count: n, paths: paths}
+		return opDoneMsg{kind: "delete", count: n, err: err, paths: paths, permanent: permanent}
 	}
 	return tea.Batch(m.spin.Tick, run)
+}
+
+// removeAll permanently deletes each path and returns how many were removed
+// before an error or cancellation.
+func removeAll(ctx context.Context, paths []string) (int, error) {
+	for n, p := range paths {
+		if err := ctx.Err(); err != nil {
+			return n, err
+		}
+		if err := os.RemoveAll(p); err != nil {
+			return n, err
+		}
+	}
+	return len(paths), nil
 }
 
 func (m *Model) finishOp(d opDoneMsg) tea.Cmd {
@@ -129,14 +202,20 @@ func (m *Model) finishOp(d opDoneMsg) tea.Cmd {
 	switch {
 	case cancelled && d.kind == "delete":
 		m.closeBusyNotice()
-		m.setStatus(fmt.Sprintf("Cancelled; %d item(s) already deleted", d.count))
+		done := "moved to the trash"
+		if d.permanent {
+			done = "deleted"
+		}
+		m.setStatus(fmt.Sprintf("Cancelled; %d item(s) already %s", d.count, done))
 	case cancelled:
 		m.closeBusyNotice()
 		m.setStatus("Cancelled; partial output was removed")
 	case d.err != nil:
 		m.showErr(capitalize(d.kind)+" failed", d.err.Error())
+	case d.kind == "delete" && d.permanent:
+		m.showNotice(notice{title: "Deleted permanently", body: fmt.Sprintf("Deleted %d item(s) permanently", d.count)})
 	case d.kind == "delete":
-		m.showNotice(notice{title: "Deleted", body: fmt.Sprintf("Deleted %d item(s)", d.count)})
+		m.showNotice(notice{title: "Moved to trash", body: fmt.Sprintf("Moved %d item(s) to the trash", d.count)})
 	case d.kind == "extract":
 		m.showNotice(notice{title: "Extracted", body: "Extracted to " + filepath.Base(d.path) + "/"})
 	default:
@@ -192,8 +271,9 @@ func (m *Model) reloadAfterDelete() tea.Cmd {
 }
 
 func capitalize(s string) string {
-	if s == "" {
+	r, n := utf8.DecodeRuneInString(s)
+	if n == 0 {
 		return s
 	}
-	return string(s[0]-32) + s[1:]
+	return string(unicode.ToUpper(r)) + s[n:]
 }

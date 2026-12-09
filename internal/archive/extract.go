@@ -1,12 +1,14 @@
 package archive
 
 import (
+	"archive/zip"
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 )
@@ -33,7 +35,6 @@ func UnsafeEntry(p string) bool {
 // UniqueDir creates and returns a new directory in parent named base, or
 // base_N where N is one more than the highest existing suffix (1 if none).
 func UniqueDir(parent, base string) (string, error) {
-	re := regexp.MustCompile(`^` + regexp.QuoteMeta(base) + `_(\d+)$`)
 	for attempt := 0; attempt < 20; attempt++ {
 		first := filepath.Join(parent, base)
 		if err := os.Mkdir(first, 0o755); err == nil {
@@ -47,10 +48,12 @@ func UniqueDir(parent, base string) (string, error) {
 			return "", err
 		}
 		for _, e := range ents {
-			if m := re.FindStringSubmatch(e.Name()); m != nil {
-				if n, err := strconv.Atoi(m[1]); err == nil && n > max {
-					max = n
-				}
+			rest, ok := strings.CutPrefix(e.Name(), base+"_")
+			if !ok || rest == "" || strings.Trim(rest, "0123456789") != "" {
+				continue
+			}
+			if n, err := strconv.Atoi(rest); err == nil && n > max {
+				max = n
 			}
 		}
 		p := filepath.Join(parent, fmt.Sprintf("%s_%d", base, max+1))
@@ -89,13 +92,21 @@ func (r *Registry) ExtractEntry(ctx context.Context, path string, f Format, pw, 
 }
 
 func (r *Registry) extract(ctx context.Context, path string, f Format, pw, entry string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	// Zip needs no tool when it is read in-process: unzip is only used for
+	// protected archives, which the standard library cannot decrypt.
+	if f == Zip && pw == "" && canReadZip(abs) {
+		return extractNativeTo(ctx, abs, f, entry)
+	}
 	b, err := r.resolve(f, OpExtract, pw != "")
 	if err != nil {
 		return "", err
 	}
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return "", err
+	if f.IsTar() {
+		return extractNativeTo(ctx, abs, f, entry)
 	}
 
 	if entry != "" && b.Kind == "stream" {
@@ -113,6 +124,12 @@ func (r *Registry) extract(ctx context.Context, path string, f Format, pw, entry
 		for _, e := range res.Entries {
 			if UnsafeEntry(e.Path) {
 				return "", fmt.Errorf("%w: %q (archive rejected, nothing extracted)", ErrUnsafePath, e.Path)
+			}
+			if unsafeLink(e) {
+				return "", fmt.Errorf("%w: link %q -> %q (archive rejected, nothing extracted)", ErrUnsafePath, e.Path, e.Link)
+			}
+			if e.Link == "" && isSymlinkMode(e.Mode) {
+				return "", fmt.Errorf("%w: symbolic link %q has no target in the listing, so zmux cannot check it (archive rejected, nothing extracted)", ErrUnsafePath, e.Path)
 			}
 			p := strings.TrimSuffix(e.Path, "/")
 			if entry != "" && p == entry {
@@ -197,6 +214,9 @@ func (r *Registry) extract(ctx context.Context, path string, f Format, pw, entry
 			runErr = run(Backend{Tool: tool, Kind: "7z"})
 		}
 	}
+	if runErr == nil {
+		runErr = checkLinksOnDisk(target)
+	}
 	if runErr != nil {
 		os.RemoveAll(target)
 		return "", runErr
@@ -232,4 +252,91 @@ func globEscape(s string) string {
 		b.WriteRune(r)
 	}
 	return b.String()
+}
+
+// isSymlinkMode reports whether a listing's permission string is a symlink.
+func isSymlinkMode(mode string) bool { return strings.HasPrefix(mode, "l") }
+
+// unsafeLink reports whether a listed link could point outside the target
+// folder. A hard link names another member from the archive root, so it must
+// be a relative path that stays inside. A symlink is relative to the folder
+// that holds it, so its target is resolved from there.
+func unsafeLink(e Entry) bool {
+	if e.Link == "" {
+		return false
+	}
+	if strings.HasPrefix(e.Link, "/") {
+		return true
+	}
+	if strings.HasPrefix(e.Mode, "h") {
+		return UnsafeEntry(e.Link)
+	}
+	return UnsafeEntry(path.Join(path.Dir(e.Path), e.Link))
+}
+
+// checkLinksOnDisk walks an extracted folder and fails if any symlink in it
+// points outside the folder, either lexically or once other links are
+// followed. It is the last check on the output: a link can be followed while
+// extraction runs, so unsafeLink must reject what it can see first.
+func checkLinksOnDisk(dir string) error {
+	realDir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return err
+	}
+	return filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.Type()&fs.ModeSymlink == 0 {
+			return nil
+		}
+		target, err := os.Readlink(p)
+		if err != nil {
+			return err
+		}
+		escape := fmt.Errorf("%w: symbolic link %q -> %q points outside the folder (nothing kept)", ErrUnsafePath, p, target)
+		if filepath.IsAbs(target) || !within(dir, filepath.Join(filepath.Dir(p), target)) {
+			return escape
+		}
+		if rp, err := filepath.EvalSymlinks(p); err == nil && !within(realDir, rp) {
+			return escape
+		}
+		return nil
+	})
+}
+
+// within reports whether p is root or lies below it. Both must be cleaned,
+// absolute paths.
+func within(root, p string) bool {
+	rel, err := filepath.Rel(root, p)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// canReadZip reports whether the standard library can read the zip at path
+// and none of its contents are encrypted, so it can be extracted in-process.
+func canReadZip(path string) bool {
+	zr, err := zip.OpenReader(path)
+	if err != nil {
+		return false
+	}
+	zr.Close()
+	return !ZipEncrypted(path)
+}
+
+// extractNativeTo extracts abs into a new folder next to it in one pass, and
+// removes the folder if the archive is refused or fails.
+func extractNativeTo(ctx context.Context, abs string, f Format, entry string) (string, error) {
+	target, err := UniqueDir(filepath.Dir(abs), StripAllExt(filepath.Base(abs)))
+	if err != nil {
+		return "", err
+	}
+	err = extractNative(ctx, abs, f, entry, target)
+	if err == nil {
+		err = checkLinksOnDisk(target)
+	}
+	if err != nil {
+		os.RemoveAll(target)
+		return "", err
+	}
+	return target, nil
 }

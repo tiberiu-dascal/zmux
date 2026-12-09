@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/muesli/termenv"
 
 	"zmux/internal/archive"
@@ -26,6 +28,8 @@ func newTestModel(t *testing.T, dir string, reg *archive.Registry, keyOverrides 
 	if reg == nil {
 		reg = archive.NewRegistry(nil)
 	}
+	// Trash goes to a folder of the test's own, never to the user's trash.
+	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	keys, warns := keymap.New(keyOverrides)
 	th, _ := theme.Resolve("", nil)
 	m := New(Options{StartDir: dir, Registry: reg, Keys: keys, Theme: th, Warnings: warns,
@@ -284,7 +288,7 @@ func TestCreateFlowWithFormatDropdown(t *testing.T) {
 	if !m.reg.Available(archive.Zip, archive.OpCreate) {
 		t.Skip("zip not installed")
 	}
-	press(m, "tab", "enter") // submit from destination field
+	press(m, "tab", "tab", "enter") // format -> compress -> destination, then submit
 	if n := ackNotice(t, m, "Archive created"); n.body != "src.zip" {
 		t.Fatalf("notice %+v (prompt err %q)", n, m.cp.err)
 	}
@@ -346,7 +350,7 @@ func TestDeleteConfirmButtons(t *testing.T) {
 		t.Fatal("default button must not delete")
 	}
 	press(m, "d", "l", "enter") // move to Yes, activate
-	ackNotice(t, m, "Deleted")
+	ackNotice(t, m, "Moved to trash")
 	if _, err := os.Stat(filepath.Join(dir, "notes.txt")); !os.IsNotExist(err) {
 		t.Fatal("Yes should delete")
 	}
@@ -584,7 +588,7 @@ func TestDeleteAsksThenRemoves(t *testing.T) {
 		t.Fatal("declined delete removed the file")
 	}
 	press(m, "d", "y")
-	ackNotice(t, m, "Deleted")
+	ackNotice(t, m, "Moved to trash")
 	if _, err := os.Stat(filepath.Join(dir, "a.txt")); !os.IsNotExist(err) {
 		t.Fatal("a.txt should be deleted")
 	}
@@ -593,7 +597,7 @@ func TestDeleteAsksThenRemoves(t *testing.T) {
 	}
 	// marked directory tree is removed as a unit
 	press(m, "k", " ", "d", "y")
-	ackNotice(t, m, "Deleted")
+	ackNotice(t, m, "Moved to trash")
 	if _, err := os.Stat(filepath.Join(dir, "sub")); !os.IsNotExist(err) {
 		t.Fatal("marked dir should be deleted")
 	}
@@ -643,5 +647,202 @@ func TestPreviewFocusScrollsAndReturns(t *testing.T) {
 	press(m, "e", "k")
 	if m.pvFocus {
 		t.Error("e should focus the explorer")
+	}
+}
+
+func TestMarksDoNotFollowNavigation(t *testing.T) {
+	m := newTestModel(t, fixture(t), nil, nil)
+	press(m, "space") // mark src/
+	if len(m.marks) != 1 {
+		t.Fatalf("marks = %v", m.marks)
+	}
+	press(m, "k", "enter") // open src/
+	if len(m.marks) != 0 {
+		t.Fatalf("marks survived navigation into another folder: %v", m.marks)
+	}
+	press(m, "space") // mark a.txt in src/
+	press(m, "h")     // back to the parent
+	if len(m.marks) != 0 {
+		t.Fatalf("marks survived navigation to the parent: %v", m.marks)
+	}
+}
+
+func TestDeleteDialogsSayWhatHappens(t *testing.T) {
+	dir := fixture(t)
+	m := newTestModel(t, dir, nil, nil)
+	selectName(t, m, "notes.txt")
+
+	press(m, "d")
+	if v := m.View(); !strings.Contains(v, "Move to trash") || !strings.Contains(v, `Move "notes.txt" to the trash`) || strings.Contains(v, "cannot be undone") {
+		t.Fatalf("trash dialog wrong:\n%s", v)
+	}
+	press(m, "n") // "n" answers No
+	if m.mode != modeNormal {
+		t.Fatalf("n should close the dialog, mode=%v", m.mode)
+	}
+
+	press(m, "D")
+	v := m.View()
+	if m.confirm.permanent != true || !strings.Contains(v, "Delete permanently") || !strings.Contains(v, `Permanently delete "notes.txt"? This cannot be undone.`) {
+		t.Fatalf("permanent dialog wrong:\n%s", v)
+	}
+	press(m, "enter") // No is the default
+	if _, err := os.Stat(filepath.Join(dir, "notes.txt")); err != nil {
+		t.Fatal("default button must not delete permanently")
+	}
+	press(m, "D", "l", "enter") // Yes
+	ackNotice(t, m, "Deleted permanently")
+	if _, err := os.Stat(filepath.Join(dir, "notes.txt")); !os.IsNotExist(err) {
+		t.Fatal("Yes should delete permanently")
+	}
+}
+
+func TestPermanentDeleteOfFolderNamesItsContents(t *testing.T) {
+	dir := fixture(t)
+	m := newTestModel(t, dir, nil, nil)
+	selectName(t, m, "src")
+	press(m, "D")
+	if !strings.Contains(m.confirm.msg, `the folder "src" and everything inside it`) {
+		t.Fatalf("folder dialog does not name its contents: %q", m.confirm.msg)
+	}
+	press(m, "D", "l", "enter")
+	ackNotice(t, m, "Deleted permanently")
+	if _, err := os.Stat(filepath.Join(dir, "src")); !os.IsNotExist(err) {
+		t.Fatal("folder should be gone")
+	}
+}
+
+func TestDescribeItemsCountsFolders(t *testing.T) {
+	dir := fixture(t)
+	got := describeItems([]string{filepath.Join(dir, "src"), filepath.Join(dir, "notes.txt")})
+	if want := "2 items (src, notes.txt), including 1 folder(s) with their contents"; got != want {
+		t.Errorf("describeItems = %q, want %q", got, want)
+	}
+}
+
+func TestStatusBarFitsAnyWidth(t *testing.T) {
+	m := newTestModel(t, fixture(t), nil, nil)
+	for _, w := range []int{40, 60, 80, 100, 120} {
+		m.Update(tea.WindowSizeMsg{Width: w, Height: 30})
+		lines := strings.Split(m.View(), "\n")
+		if len(lines) != 30 {
+			t.Errorf("w=%d: view is %d lines, want 30", w, len(lines))
+		}
+		bar := ansi.Strip(lines[len(lines)-1])
+		if lipgloss.Width(bar) > w {
+			t.Errorf("w=%d: status bar is %d cells wide", w, lipgloss.Width(bar))
+		}
+		if w >= 80 && !strings.Contains(bar, "help") {
+			t.Errorf("w=%d: help hint missing: %q", w, bar)
+		}
+		if w >= 100 && !strings.Contains(bar, "quit") {
+			t.Errorf("w=%d: quit hint missing: %q", w, bar)
+		}
+	}
+}
+
+func TestMultiLineStatusKeepsLayout(t *testing.T) {
+	m := newTestModel(t, fixture(t), nil, nil)
+	m.setErr("tar: first line\ntar: second line")
+	lines := strings.Split(m.View(), "\n")
+	if len(lines) != 30 {
+		t.Fatalf("view is %d lines, want 30", len(lines))
+	}
+	if !strings.Contains(ansi.Strip(lines[len(lines)-1]), "tar: first line tar: second line") {
+		t.Errorf("status = %q", ansi.Strip(lines[len(lines)-1]))
+	}
+}
+
+func TestBurstOfKeysIsHandledKeyByKey(t *testing.T) {
+	dir := t.TempDir()
+	for i := 0; i < 20; i++ {
+		os.WriteFile(filepath.Join(dir, fmt.Sprintf("f%02d", i)), []byte("x"), 0o644)
+	}
+	m := newTestModel(t, dir, nil, nil)
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("jjjj")})
+	if m.cursor != 4 {
+		t.Fatalf("cursor = %d after four keys in one message, want 4", m.cursor)
+	}
+}
+
+func TestControlCharactersAreShownNotSent(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "log.txt"), []byte("ok\n\x1b[2J\x1b[Hbad\n"), 0o644)
+	m := newTestModel(t, dir, nil, nil)
+	pump(m, m.Init())
+	pump(m, m.maybeBrowse())
+	v := m.View()
+	if strings.Contains(v, "\x1b[2J") || strings.Contains(v, "\x1b[H") {
+		t.Fatal("raw escape sequence from a file reached the screen")
+	}
+	if !strings.Contains(v, "^[[2J") {
+		t.Error("escape should be shown visibly")
+	}
+}
+
+func TestFrameNeverTallerThanTerminal(t *testing.T) {
+	in := strings.Repeat("row\n", 40) + "STATUS"
+	out := clampFrame(in, 10, 12)
+	lines := strings.Split(out, "\n")
+	if len(lines) != 12 || lines[len(lines)-1] != "STATUS" {
+		t.Fatalf("got %d lines, last %q; want 12 lines ending with the status bar", len(lines), lines[len(lines)-1])
+	}
+}
+
+func TestCellWidthFollowsTerminalForIndicText(t *testing.T) {
+	// Thai text: the grapheme-based width of ansi.StringWidth is one cell short here.
+	const line = "Comment[th]=โปรแกรมสำหรับจัดการและเล่นเกมบน Steam"
+	if got := cellWidth(line); got != 46 {
+		t.Fatalf("cellWidth = %d, want 46 (per character, as terminals count)", got)
+	}
+	for _, w := range []int{10, 30, 46} {
+		if got := cellWidth(truncateCells(line, w, "…")); got > w {
+			t.Errorf("truncateCells to %d gave %d cells", w, got)
+		}
+	}
+	frame := clampFrame(strings.Repeat(line+"\n", 3)+"STATUS", 40, 4)
+	for _, l := range strings.Split(frame, "\n") {
+		if cellWidth(l) > 40 {
+			t.Fatalf("frame line is %d cells, terminal is 40", cellWidth(l))
+		}
+	}
+}
+
+func TestMismatchedLinesBecomeSafeAscii(t *testing.T) {
+	const thai = "Comment[th]=โปรแกรมสำหรับจัดการ"
+	got := printable(thai)
+	if strings.ContainsFunc(got, func(r rune) bool { return r > 0x7e }) {
+		t.Fatalf("line still has non-ASCII: %q", got)
+	}
+	if ansi.StringWidth(got) != cellWidth(got) {
+		t.Errorf("escaped line still disagrees: %d vs %d", ansi.StringWidth(got), cellWidth(got))
+	}
+	// Scripts that the two widths agree on are shown as they are.
+	const cjk = "Comment[zh_TW]=管理並執行遊戲"
+	if printable(cjk) != cjk {
+		t.Errorf("CJK line changed: %q", printable(cjk))
+	}
+}
+
+// Every line of every frame must measure the same to the layout as to the
+// terminal, and fit the window; otherwise a row wraps and the screen breaks.
+func TestEveryFrameLineMeasuresTheSameAsTheTerminal(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "steam.desktop"), []byte(
+		"[Desktop Entry]\nComment[th]=โปรแกรมสำหรับจัดการและเล่นเกมบน Steam\nComment[zh_TW]=管理並執行遊戲\nComment[ru]=Приложение\nName=🚀 emoji 👨‍👩‍👧 ❤️\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "ทดสอบ.txt"), []byte("สำหรับ\n"), 0o644)
+	for _, sz := range [][2]int{{120, 40}, {80, 24}} {
+		m := newTestModel(t, dir, nil, nil)
+		m.Update(tea.WindowSizeMsg{Width: sz[0], Height: sz[1]})
+		for i := 0; i < 4; i++ {
+			pump(m, m.Init())
+			pump(m, m.maybeBrowse())
+			for n, l := range strings.Split(m.View(), "\n") {
+				if a, c := ansi.StringWidth(l), cellWidth(l); a != c || c > sz[0] {
+					t.Fatalf("size %v line %d: layout width %d, terminal width %d, window %d: %q", sz, n, a, c, sz[0], ansi.Strip(l))
+				}
+			}
+			press(m, "j")
+		}
 	}
 }

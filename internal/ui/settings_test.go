@@ -95,19 +95,19 @@ func TestRebindAndCancelCapture(t *testing.T) {
 	if got := m.keys.Keys("delete"); len(got) != 1 || got[0] != "d" {
 		t.Fatalf("cancel changed keys: %v", got)
 	}
-	press(m, "enter", "D")
-	if got := m.keys.Keys("delete"); len(got) != 1 || got[0] != "D" {
+	press(m, "enter", "T")
+	if got := m.keys.Keys("delete"); len(got) != 1 || got[0] != "T" {
 		t.Fatalf("keys = %v", got)
 	}
-	if k := saved(t, m).Keys["delete"]; len(k) != 1 || k[0] != "D" {
+	if k := saved(t, m).Keys["delete"]; len(k) != 1 || k[0] != "T" {
 		t.Errorf("saved = %v", k)
 	}
 	press(m, "esc", "esc")
-	if a, _ := m.keys.Lookup("D"); a != "delete" {
+	if a, _ := m.keys.Lookup("T"); a != "delete" {
 		t.Error("new key must work immediately")
 	}
-	if !strings.Contains(m.hints(), "D delete") {
-		t.Errorf("hints = %q", m.hints())
+	if !strings.Contains(m.hints(1000), "T delete") {
+		t.Errorf("hints = %q", m.hints(1000))
 	}
 }
 

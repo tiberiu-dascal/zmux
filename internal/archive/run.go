@@ -40,12 +40,26 @@ func newCmd(ctx context.Context, dir, name string, args ...string) (*exec.Cmd, *
 	cmd.Cancel = func() error {
 		pgid := cmd.Process.Pid
 		err := syscall.Kill(-pgid, syscall.SIGTERM)
-		time.AfterFunc(killGrace, func() { _ = syscall.Kill(-pgid, syscall.SIGKILL) })
+		go killIfStillRunning(pgid, killGrace)
 		return err
 	}
 	stderr := &cappedBuffer{n: 4096}
 	cmd.Stderr = stderr
 	return cmd, stderr
+}
+
+// killIfStillRunning sends SIGKILL to process group pgid if any member is
+// still alive after grace. It stops as soon as the group is gone, so it does
+// not signal a group id after its members have all exited.
+func killIfStillRunning(pgid int, grace time.Duration) {
+	deadline := time.Now().Add(grace)
+	for time.Now().Before(deadline) {
+		if err := syscall.Kill(-pgid, 0); err == syscall.ESRCH {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	_ = syscall.Kill(-pgid, syscall.SIGKILL)
 }
 
 // runGroup runs a tool to completion, optionally redirecting stdout.

@@ -2,6 +2,7 @@ package ui
 
 import (
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
@@ -74,20 +75,24 @@ func (m *Model) dialogBox(title, body string, isErr bool, last string) string {
 	if isErr {
 		titleSt = m.st.err
 	}
-	text := lipgloss.NewStyle().Background(bg).Width(w).Render(ansi.Hardwrap(body, w, true))
+	text := lipgloss.NewStyle().Background(bg).Width(w).Render(ansi.Hardwrap(ansi.Wordwrap(body, w, ""), w, true))
 	row := lipgloss.PlaceHorizontal(w, lipgloss.Center, last, lipgloss.WithWhitespaceBackground(bg))
 	return m.st.modal.Render(strings.Join([]string{titleSt.Render(title), "", text, "", row}, "\n"))
 }
 
 func (m *Model) noticeBox() string {
 	n := m.notice
+	body := n.body
+	if n.busy && m.op != nil && m.op.prog != nil {
+		body += "\n\n" + strings.Join(m.op.prog.lines(time.Now()), "\n")
+	}
 	var last string
 	if n.busy {
 		last = m.spin.View() + " " + m.st.dim.Render(m.keyHint(keymap.Cancel)+" cancel")
 	} else {
 		last = m.st.sel.Render("  OK  ")
 	}
-	return m.dialogBox(n.title, n.body, n.err, last)
+	return m.dialogBox(n.title, body, n.err, last)
 }
 
 func (m *Model) confirmBox() string {

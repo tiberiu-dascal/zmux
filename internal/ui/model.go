@@ -55,6 +55,7 @@ type operation struct {
 	kind   string
 	label  string
 	cancel context.CancelFunc
+	prog   *opProgress // archive writes only; nil otherwise
 }
 
 // Model is the root Bubble Tea model.
@@ -98,10 +99,12 @@ type Model struct {
 	spin        spinner.Model
 	quitAfterOp bool
 
-	cp      createPrompt
-	pw      pwPrompt
-	pvPW    pvPassword
-	confirm confirmState
+	cp   createPrompt
+	pw   pwPrompt
+	pvPW pvPassword
+	// listAnyway is the large archive whose listing was requested with p or /.
+	listAnyway string
+	confirm    confirmState
 }
 
 // New creates the root model, listing opt.StartDir.
@@ -135,8 +138,14 @@ func (m *Model) keyHint(a keymap.Action) string {
 	return "(unbound)"
 }
 
-func (m *Model) setStatus(s string) { m.status, m.statusErr = s, false }
-func (m *Model) setErr(s string)    { m.status, m.statusErr = s, true }
+// oneLine makes a message fit the single status line: tool errors can span
+// several lines, which would push the whole screen out of its layout.
+func oneLine(s string) string {
+	return strings.Join(strings.Fields(s), " ")
+}
+
+func (m *Model) setStatus(s string) { m.status, m.statusErr = oneLine(s), false }
+func (m *Model) setErr(s string)    { m.status, m.statusErr = oneLine(s), true }
 
 // Init schedules the first preview.
 func (m *Model) Init() tea.Cmd { return m.cursorChanged() }
@@ -148,6 +157,11 @@ func (m *Model) load(dir, selectName string) error {
 	es, err := m.src.List(dir)
 	if err != nil {
 		return err
+	}
+	if dir != m.cwd {
+		// Marks are not shown outside the folder they were made in, so
+		// drop them rather than let a later delete or create act on them.
+		clear(m.marks)
 	}
 	m.cwd, m.entries = dir, es
 	m.cursor, m.offset = 0, 0
@@ -213,8 +227,18 @@ func (m *Model) moveCursor(delta int) tea.Cmd {
 
 // Update handles messages. A status message lasts until the next key press.
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	if _, ok := msg.(tea.KeyMsg); ok {
+	if km, ok := msg.(tea.KeyMsg); ok {
 		m.status, m.statusErr = "", false
+		// A terminal may deliver keys typed quickly, or a held key repeating,
+		// as one message. Handle each key in turn, as if typed one by one.
+		if km.Type == tea.KeyRunes && len(km.Runes) > 1 && m.mode == modeNormal && !m.br.searching {
+			var cmds []tea.Cmd
+			for _, r := range km.Runes {
+				_, cmd := m.update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+				cmds = append(cmds, cmd)
+			}
+			return m, tea.Batch(cmds...)
+		}
 	}
 	return m.update(msg)
 }
@@ -258,6 +282,14 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case opDoneMsg:
 		return m, m.finishOp(msg)
 
+	case progressTickMsg:
+		// Ignore ticks from an operation that has finished or been replaced.
+		if m.op == nil || m.op != msg.op || m.op.prog == nil {
+			return m, nil
+		}
+		m.op.prog.sample(time.Now())
+		return m, progressTick(m.op)
+
 	case tea.KeyMsg:
 		switch m.mode {
 		case modeCreate:
@@ -297,9 +329,16 @@ func (m *Model) handleKey(key string) tea.Cmd {
 		m.pvFocus = false
 		return nil
 	case keymap.FocusPreview:
+		if m.pv.kind == pvLarge {
+			return m.requestListing()
+		}
 		m.pvFocus = true
 		return m.maybeBrowse()
 	case keymap.Search:
+		if m.pv.kind == pvLarge {
+			m.setStatus("Listing the large archive - press / again to search once it is listed")
+			return m.requestListing()
+		}
 		if m.pv.kind != pvArchive && !m.brActive() {
 			m.setStatus("Search works inside an archive - select one first")
 			return nil
@@ -342,7 +381,9 @@ func (m *Model) handleKey(key string) tea.Cmd {
 	case keymap.Extract:
 		return m.startExtract()
 	case keymap.Delete:
-		return m.askDelete()
+		return m.askDelete(false)
+	case keymap.DeletePerm:
+		return m.askDelete(true)
 	case keymap.Help:
 		m.mode = modeHelp
 	case keymap.Settings:
@@ -365,6 +406,15 @@ func (m *Model) handleKey(key string) tea.Cmd {
 		return tea.Quit
 	}
 	return nil
+}
+
+// requestListing lists the large archive under the cursor, now and whenever it
+// is selected again, and focuses the preview so that the tree opens once it
+// is listed.
+func (m *Model) requestListing() tea.Cmd {
+	m.listAnyway = m.pv.path
+	m.pvFocus = true
+	return m.cursorChanged()
 }
 
 func (m *Model) scrollPreview(a keymap.Action) {

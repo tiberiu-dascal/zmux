@@ -25,6 +25,7 @@ const (
 	Create        Action = "create"
 	Extract       Action = "extract"
 	Delete        Action = "delete"
+	DeletePerm    Action = "delete_permanent"
 	FocusExplorer Action = "focus_explorer"
 	FocusPreview  Action = "focus_preview"
 	Quit          Action = "quit"
@@ -35,7 +36,7 @@ const (
 )
 
 // Actions lists every action in help-display order.
-var Actions = []Action{MoveDown, MoveUp, Parent, Enter, First, Last, HalfDown, HalfUp, ToggleMark, Create, Extract, Delete, FocusExplorer, FocusPreview, Search, Cancel, Help, Settings, Quit}
+var Actions = []Action{MoveDown, MoveUp, Parent, Enter, First, Last, HalfDown, HalfUp, ToggleMark, Create, Extract, Delete, DeletePerm, FocusExplorer, FocusPreview, Search, Cancel, Help, Settings, Quit}
 
 // Defaults are the built-in bindings.
 var Defaults = map[Action][]string{
@@ -51,6 +52,7 @@ var Defaults = map[Action][]string{
 	Create:        {"a"},
 	Extract:       {"x"},
 	Delete:        {"d"},
+	DeletePerm:    {"D"},
 	FocusExplorer: {"e"},
 	FocusPreview:  {"p"},
 	Search:        {"/"},

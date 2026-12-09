@@ -175,26 +175,10 @@ func TestParsers(t *testing.T) {
 		parse(strings.NewReader(in), func(e Entry) bool { out = append(out, e); return true })
 		return out
 	}
-	gnu := collect(func(r *strings.Reader, e emitFunc) error { return parseGNUTar(r, e) }, `drwxr-xr-x me/me 0 2026-12-09 10:30 d/
-lrwxrwxrwx me/me 0 2026-12-09 10:30 d/l -> a.txt
--rw-r--r-- me/me 1234 2026-12-09 10:30 d/with space.txt
-`)
-	if len(gnu) != 3 || !gnu[0].IsDir || gnu[1].Link != "a.txt" || gnu[1].Path != "d/l" || gnu[2].Path != "d/with space.txt" || gnu[2].Size != 1234 {
-		t.Errorf("gnu: %+v", gnu)
-	}
 	bsd := collect(func(r *strings.Reader, e emitFunc) error { return parseBSDTar(r, e) },
 		"-rw-r--r--  0 me     staff     42 Dec  9 10:30 dir/file name\n")
 	if len(bsd) != 1 || bsd[0].Path != "dir/file name" || bsd[0].Size != 42 {
 		t.Errorf("bsd: %+v", bsd)
-	}
-	zi := collect(func(r *strings.Reader, e emitFunc) error { return parseZipInfo(r, e) }, `Archive:  z.zip
-Zip file size: 436 bytes, number of entries: 2
-drwxr-xr-x  3.0 unx        0 bx        0 stor 26-Dec-09 10:30 d/
--rw-r--r--  3.0 unx        3 tx        3 stor 26-Dec-09 10:30 d/a b.txt
-2 files, 3 bytes uncompressed, 3 bytes compressed:  0.0%
-`)
-	if len(zi) != 2 || !zi[0].IsDir || zi[1].Path != "d/a b.txt" || zi[1].Size != 3 || zi[1].ModTime.Year() != 2026 {
-		t.Errorf("zipinfo: %+v", zi)
 	}
 	sz := collect(func(r *strings.Reader, e emitFunc) error { return parse7z(r, e) }, `7-Zip 23.01
 
@@ -218,11 +202,6 @@ Attributes = A -rw-r--r--
 `)
 	if len(sz) != 2 || !sz[0].IsDir || sz[1].Path != "d/a.txt" || sz[1].Size != 3 || sz[1].Mode != "-rw-r--r--" {
 		t.Errorf("7z: %+v", sz)
-	}
-	// Unparseable lines degrade to path-only entries.
-	odd := collect(func(r *strings.Reader, e emitFunc) error { return parseGNUTar(r, e) }, "weird line\n")
-	if len(odd) != 1 || odd[0].Path != "weird line" {
-		t.Errorf("fallback: %+v", odd)
 	}
 }
 

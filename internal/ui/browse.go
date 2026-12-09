@@ -243,9 +243,9 @@ func (m *Model) treeContent() []string {
 	}
 	for i, r := range b.tr.rows {
 		n := r.n
-		marker, label, style := "  ", n.name, m.st.base
+		marker, label, style := "  ", printable(n.name), m.st.base
 		if n.dir {
-			marker, label, style = "▸ ", n.name+"/", m.st.dir
+			marker, label, style = "▸ ", printable(n.name)+"/", m.st.dir
 			if n.open || b.tr.filter != "" {
 				marker = "▾ "
 			}

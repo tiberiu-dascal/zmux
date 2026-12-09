@@ -31,10 +31,18 @@ const (
 	pvNote
 	pvErr
 	pvProtected
+	pvLarge // an archive too big to list without a long wait; listed on request
 )
+
+// largeArchive is the size from which an archive is listed only on request.
+// Listing a compressed archive reads all of it, which can take minutes and
+// keeps the CPU busy while the cursor rests on the file. A variable so that
+// tests can lower it.
+var largeArchive int64 = 200 << 20
 
 type preview struct {
 	path      string
+	size      int64 // size of the file, for the large-archive note
 	kind      pvKind
 	entries   []archive.Entry
 	dirs      []fs.Entry
@@ -68,6 +76,9 @@ func (m *Model) cursorChanged() tea.Cmd {
 	m.cancelPreview()
 	m.pvGen++
 	e, ok := m.current()
+	if !ok || e.Path != m.listAnyway {
+		m.listAnyway = "" // a listing requested for one archive does not carry over
+	}
 	if !ok || e.Path != m.br.path {
 		m.cancelBrowse()
 		m.br, m.wantSearch = browse{}, false
@@ -96,17 +107,18 @@ func (m *Model) startPreview(gen int) tea.Cmd {
 	ctx, cancel := context.WithCancel(context.Background())
 	m.pvCancel = cancel
 	reg, src := m.reg, m.src
+	list := m.listAnyway == e.Path
 	pw := ""
 	if m.pvPW.path == e.Path {
 		pw = m.pvPW.pw
 	}
 	return func() tea.Msg {
-		return previewMsg{gen: gen, pv: buildPreview(ctx, reg, src, e, pw)}
+		return previewMsg{gen: gen, pv: buildPreview(ctx, reg, src, e, pw, list)}
 	}
 }
 
-func buildPreview(ctx context.Context, reg *archive.Registry, src fs.Source, e fs.Entry, pw string) preview {
-	pv := preview{path: e.Path}
+func buildPreview(ctx context.Context, reg *archive.Registry, src fs.Source, e fs.Entry, pw string, list bool) preview {
+	pv := preview{path: e.Path, size: e.Size}
 	if e.IsDir {
 		es, err := src.List(e.Path)
 		if err != nil {
@@ -127,6 +139,10 @@ func buildPreview(ctx context.Context, reg *archive.Registry, src fs.Source, e f
 			pv.toolErr = err
 		} else {
 			pv.tool = b.Tool
+		}
+		if !list && e.Size > largeArchive {
+			pv.kind = pvLarge
+			return pv
 		}
 		res, err := reg.ListPassword(ctx, e.Path, f, previewEntryCap, pw)
 		switch {
@@ -169,7 +185,7 @@ func readTextLines(path string) ([]string, bool) {
 	}
 	var out []string
 	for _, l := range strings.Split(string(buf), "\n") {
-		out = append(out, strings.ReplaceAll(strings.TrimRight(l, "\r"), "\t", "    "))
+		out = append(out, printable(strings.ReplaceAll(strings.TrimRight(l, "\r"), "\t", "    ")))
 		if len(out) >= previewTextCap {
 			break
 		}

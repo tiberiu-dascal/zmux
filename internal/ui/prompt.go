@@ -18,7 +18,8 @@ type createPrompt struct {
 	formats    []archive.Format
 	reasons    []string // empty when the format is available
 	sel        int
-	focus      int // 0 name, 1 format, 2 destination, 3 password, 4 confirm
+	store      bool // zip and 7z: write entries without compression
+	focus      int  // index into rows(), the field that has the cursor
 	open       bool
 	ddCursor   int
 	sources    []string
@@ -31,6 +32,8 @@ type confirmState struct {
 	yes   bool // the Yes button has focus
 	opts  archive.CreateOpts
 	del   []string // paths to delete; empty for the overwrite confirmation
+	// permanent is true when del is removed outright rather than trashed.
+	permanent bool
 }
 
 func (m *Model) openCreate() tea.Cmd {
@@ -82,28 +85,51 @@ func (m *Model) openCreate() tea.Cmd {
 
 // fields is the number of focusable fields; password fields only exist for
 // formats that can be protected.
-func (p *createPrompt) fields() int {
-	if archive.SupportsPassword(p.formats[p.sel]) {
-		return 5
+// Rows of the create dialog. Which ones appear depends on the format.
+const (
+	rowName = iota
+	rowFormat
+	rowCompress
+	rowDest
+	rowPass
+	rowAgain
+)
+
+// rows lists the visible rows, top to bottom, for the selected format.
+func (p *createPrompt) rows() []int {
+	f := p.formats[p.sel]
+	r := []int{rowName, rowFormat}
+	if archive.SupportsStore(f) {
+		r = append(r, rowCompress)
 	}
-	return 3
+	r = append(r, rowDest)
+	if archive.SupportsPassword(f) {
+		r = append(r, rowPass, rowAgain)
+	}
+	return r
 }
 
+// fields is the number of visible rows.
+func (p *createPrompt) fields() int { return len(p.rows()) }
+
+// row returns the row that has the cursor.
+func (p *createPrompt) row() int { return p.rows()[p.focus] }
+
 func (p *createPrompt) setFocus(f int) {
-	n := p.fields()
+	n := len(p.rows())
 	p.focus = (f + n) % n
 	p.name.Blur()
 	p.dest.Blur()
 	p.pw.Blur()
 	p.pw2.Blur()
-	switch p.focus {
-	case 0:
+	switch p.row() {
+	case rowName:
 		p.name.Focus()
-	case 2:
+	case rowDest:
 		p.dest.Focus()
-	case 3:
+	case rowPass:
 		p.pw.Focus()
-	case 4:
+	case rowAgain:
 		p.pw2.Focus()
 	}
 }
@@ -117,6 +143,9 @@ func (p *createPrompt) setFormat(i int) {
 	p.sel = i
 	p.name.SetValue(name + p.formats[i].Ext())
 	p.name.CursorEnd()
+	if p.focus >= len(p.rows()) {
+		p.setFocus(len(p.rows()) - 1)
+	}
 }
 
 func (m *Model) updateCreate(msg tea.KeyMsg) tea.Cmd {
@@ -158,31 +187,40 @@ func (m *Model) updateCreate(msg tea.KeyMsg) tea.Cmd {
 		p.setFocus(p.focus - 1)
 		return nil
 	case "enter":
-		if p.focus == 1 {
+		switch p.row() {
+		case rowFormat:
 			p.open, p.ddCursor = true, p.sel
+			return nil
+		case rowCompress:
+			p.store = !p.store
 			return nil
 		}
 		return m.submitCreate()
 	}
 
-	switch p.focus {
-	case 0:
+	switch p.row() {
+	case rowName:
 		var cmd tea.Cmd
 		p.name, cmd = p.name.Update(msg)
 		return cmd
-	case 2:
+	case rowDest:
 		var cmd tea.Cmd
 		p.dest, cmd = p.dest.Update(msg)
 		return cmd
-	case 3:
+	case rowPass:
 		var cmd tea.Cmd
 		p.pw, cmd = p.pw.Update(msg)
 		return cmd
-	case 4:
+	case rowAgain:
 		var cmd tea.Cmd
 		p.pw2, cmd = p.pw2.Update(msg)
 		return cmd
-	default:
+	case rowCompress:
+		switch s {
+		case " ", "left", "right", "h", "l":
+			p.store = !p.store
+		}
+	case rowFormat:
 		if s == " " {
 			p.open, p.ddCursor = true, p.sel
 		}
@@ -219,6 +257,7 @@ func (m *Model) submitCreate() tea.Cmd {
 		return nil
 	}
 	o := archive.CreateOpts{Sources: p.sources, DestDir: dest, Name: name, Format: p.formats[p.sel]}
+	o.Store = p.store && archive.SupportsStore(o.Format)
 	if archive.SupportsPassword(o.Format) {
 		if p.pw.Value() != p.pw2.Value() {
 			p.err = "Passwords do not match"
@@ -273,7 +312,7 @@ func (m *Model) updateConfirm(msg tea.KeyMsg) tea.Cmd {
 	}
 	if len(m.confirm.del) > 0 {
 		m.mode = modeNormal
-		return m.startDelete(m.confirm.del)
+		return m.startDelete(m.confirm.del, m.confirm.permanent)
 	}
 	o := m.confirm.opts
 	o.Overwrite = true
