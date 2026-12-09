@@ -1,0 +1,164 @@
+# zmux
+
+A keyboard-driven terminal UI for managing archives on any Linux distribution.
+zmux detects an archive's type, previews its contents, and creates or extracts
+archives by driving the standard tools you already have installed (`tar`,
+`unzip`, `zip`, `7z`, `unrar`, ...). No archive libraries are linked in.
+
+```
++------------------+-------------------------------------+
+| explorer         | preview (archive contents, files)   |
+|                  |                                     |
+|                  +-------------------------------------+
+|                  | info (type, size, format, tool)     |
++------------------+-------------------------------------+
+| status bar                                             |
++--------------------------------------------------------+
+```
+
+Run `zmux` with no arguments; it starts in the current directory.
+
+## Default keys
+
+| Key | Action |
+|---|---|
+| `j` / `k` (`down` / `up`) | move down / up |
+| `h` / `l` (`left` / `right`, `enter`) | parent directory / enter directory |
+| `g` / `G` (`home` / `end`) | first / last entry |
+| `ctrl+d` / `ctrl+u` | half page down / up |
+| `space` | mark / unmark entry |
+| `a` | create an archive from the marked entries (or the entry under the cursor) |
+| `x` | extract the archive under the cursor |
+| `d` | delete the marked entries (or the one under the cursor) permanently, after a Yes/No dialog (`y`/`n`, `h`/`l` to switch, `enter` to confirm; No is the default) |
+| `p` / `e` | focus the preview pane / the explorer. On an archive, `p` opens its contents as a tree (see below); elsewhere `j`/`k`/`ctrl+d`/`ctrl+u`/`g`/`G` scroll the preview. The focused pane has an accent border |
+| `/` | search inside the archive under the cursor by file name |
+| `ctrl+c` | cancel the running operation (partial output is removed) |
+| `,` | open the settings menu (theme, background, key bindings) |
+| `?` | help (shows effective keys and config warnings) |
+| `q` | quit |
+
+Create, extract and delete run in a modal dialog with a spinner that blocks the
+explorer and preview until the operation finishes, then show the result
+("Archive created", "Extracted", "Deleted") with an OK button (`enter`/`esc`).
+`ctrl+c` cancels while it runs. Failures (for example missing permissions) use
+the same kind of dialog and stay until acknowledged. Short messages in the
+status bar disappear on the next key press.
+
+Extraction goes into a new folder next to the archive, named after it with the
+archive extensions removed (`a.tar.zst` -> `a/`). If that folder exists, zmux
+uses `a_N` where `N` is one more than the highest existing `a_N` (or `1`).
+
+A source that is a symlink to a folder is archived with the folder's contents
+under the link's name (links found inside folders are kept as links).
+
+## Browsing and searching an archive
+
+Press `p` on an archive to load its whole listing as a collapsible tree in the
+preview pane (the explorer keeps showing the disk):
+
+- `j`/`k` move, `l` / `enter` expand a folder, `h` collapses it (or goes to the parent).
+- `/` opens a search box. Typing filters the whole archive by file name
+  (case-insensitive substring) and shows matches with their folders open.
+  `enter` keeps the filter and jumps to the first match, `esc` clears it.
+- `x` extracts only the selected file or folder, into a new folder next to the
+  archive (`a/`, `a_1/`, ...), keeping its path inside. Names are matched
+  literally. A password entered for the preview is reused.
+- `e` returns to the explorer; `esc` clears the filter, or leaves the tree.
+
+## Supported formats
+
+| Format | List / extract | Create |
+|---|---|---|
+| zip | `unzip`, `7z`, `bsdtar` | `zip`, `7z` |
+| tar, tar.gz, tar.bz2, tar.xz, tar.zst | `tar` (+ `gzip`/`bzip2`/`xz`/`zstd`), `bsdtar` | `tar` (+ compressor) |
+| 7z | `7z`/`7zz`/`7za`, `bsdtar` | `7z` |
+| rar | `unrar`, `7z`, `bsdtar` | - |
+| gz, bz2, xz, zst (single file) | the matching compressor | - |
+
+Every tool is optional. Formats whose tools are missing are disabled, and zmux
+tells you what to install (with a package command for common distributions).
+
+## Passwords
+
+Password-protected **zip** and **7z** archives are supported.
+
+- Extracting or previewing a protected archive opens a masked password
+  prompt (3 attempts; `Esc` cancels). 7z archives with encrypted file names
+  prompt when you open them; protected zips prompt when you extract.
+- When creating a zip or 7z, the create dialog shows `Pass:` / `Again:`
+  fields. Leave them empty for no protection. 7z encrypts file names too; zip
+  uses AES-256 (via `7z`).
+- Passwords are kept in memory only for the operation. `7z` receives them on
+  stdin. If `7z` is missing, zmux falls back to `unzip -P`, `zip -P` or
+  `unrar -p` and shows a warning: the password is then briefly visible to other
+  local users in the process list, and `zip` uses the weaker ZipCrypto.
+
+## Settings menu
+
+Press `,` to change the theme, the background mode and key bindings without
+editing files. Navigate with the usual movement keys, `enter` to open or
+apply, `esc` to go back.
+
+- **Theme:** moving the cursor previews each theme live; `enter` keeps and
+  saves it, `esc` restores the previous one.
+- **Appearance:** toggle the transparent background.
+- **Key bindings:** `enter` rebinds the selected action (press the new key),
+  `a` adds an extra key, `x` removes a key (press it), `r` resets to the
+  default. Choosing a key that another action uses asks whether to reassign
+  it. The last key of `settings` cannot be removed.
+
+Changes apply immediately and are saved to `config.toml` after each change.
+**Saving rewrites the file**: comments, formatting and unknown settings are
+not kept (the previous file is copied to `config.toml.bak` the first time you
+save in a session). Only bindings that differ from the defaults are written.
+If the file cannot be written, the change stays active for the session and an
+error says it was not saved.
+
+## Configuration
+
+Settings live in `$XDG_CONFIG_HOME/zmux/config.toml` (default
+`~/.config/zmux/config.toml`). Everything is optional; mistakes produce
+warnings (shown in the `?` help) and never stop zmux from starting.
+
+```toml
+# Built-in themes: rose-pine, catppuccin-mocha (default),
+# catppuccin-macchiato, gruvbox
+theme = "gruvbox"
+
+# true (default): keep your terminal's own background, so transparency works.
+# false: paint the theme's background color.
+transparent_background = true
+
+# Override single colors. Roles: background, foreground, muted, border,
+# selection, selection_text, directory, archive, marked, error, accent.
+[theme_overrides]
+accent = "#ff8800"
+
+# Map an action to a key or a list of keys. Listing an action replaces its
+# default keys; unlisted actions keep theirs.
+[keys]
+quit = ["q", "ctrl+q"]
+extract = "E"
+half_page_down = "ctrl+f"
+```
+
+Actions: `move_down`, `move_up`, `parent`, `enter`, `first`, `last`,
+`half_page_down`, `half_page_up`, `toggle_mark`, `create`, `extract`,
+`delete`, `focus_explorer`, `focus_preview`, `search`, `cancel`, `help`, `settings`,
+`quit`. An empty list (`extract = []`) leaves an action unbound.
+
+Key syntax: a single character (`j`, `G`, `?`), a named key (`enter`, `space`,
+`tab`, `esc`, `up`, `down`, `left`, `right`, `home`, `end`, `pgup`, `pgdown`,
+`backspace`, `delete`), or one modifier plus a key (`ctrl+d`, `alt+x`,
+`shift+tab`). Multi-key sequences such as `gg` are not supported.
+
+If two actions share a key, the one you configured wins and a warning is shown.
+
+Colors are `#rrggbb`; on terminals without truecolor they are mapped to the
+nearest 256- or 16-color values.
+
+## Build
+
+```
+CGO_ENABLED=0 go build -o zmux ./cmd/zmux
+```
