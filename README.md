@@ -24,6 +24,38 @@ list are dropped first.
 
 Run `zmux` with no arguments; it starts in the current directory.
 
+## Screenshots
+
+![Explorer, preview and info panes](assets/explorer.png)
+*The explorer, with the preview and info panes and the key hints in the status bar.*
+
+![Searching the explorer](assets/explorer-search.png)
+*`/` filters the current folder by name as you type.*
+
+![Searching inside an archive](assets/archive-search.png)
+*With the preview focused, the same search works inside an archive's contents.*
+
+![Large archive notice](assets/large-archive.png)
+*Large archives are not listed automatically; press `p` to list them.*
+
+![Create archive dialog](assets/create-archive.png)
+*Creating an archive from the marked files: pick a name, format and destination.*
+
+![Create a password-protected zip](assets/create-password.png)
+*Zip and 7z archives can be protected with a password.*
+
+![Create progress](assets/progress.png)
+*Progress, speed and the current entry while an archive is being written.*
+
+![Add to an existing archive](assets/append.png)
+*`A` adds the marked files to an existing archive.*
+
+![Password-protected archive](assets/password-protected.png)
+*A protected archive asks for its password before listing.*
+
+![Password prompt](assets/password-prompt.png)
+*The password prompt.*
+
 ## Default keys
 
 | Key | Action |

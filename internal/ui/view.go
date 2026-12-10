@@ -227,7 +227,7 @@ func (m *Model) previewContent() []string {
 			"and keeps the CPU busy.",
 			"",
 			"Press " + m.keyHint(keymap.FocusPreview) + " to list its contents,",
-			"or " + m.keyHint(keymap.Search) + " to search them.",
+			"then " + m.keyHint(keymap.Search) + " to search them.",
 		}
 	case pvText:
 		out := make([]string, 0, len(pv.lines))
