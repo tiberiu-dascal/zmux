@@ -31,7 +31,9 @@ type confirmState struct {
 	msg   string
 	yes   bool // the Yes button has focus
 	opts  archive.CreateOpts
-	del   []string // paths to delete; empty for the overwrite confirmation
+	// app is set for the replace confirmation of an append.
+	app *appendFlow
+	del []string // paths to delete; empty for the overwrite confirmation
 	// permanent is true when del is removed outright rather than trashed.
 	permanent bool
 }
@@ -301,6 +303,15 @@ func (m *Model) updateConfirm(msg tea.KeyMsg) tea.Cmd {
 	yes, decided := m.confirmChoice(msg.String())
 	if !decided {
 		return nil
+	}
+	if app := m.confirm.app; app != nil {
+		m.confirm = confirmState{}
+		m.mode = modeNormal
+		if !yes {
+			m.ap = appendFlow{}
+			return nil
+		}
+		return m.startAppend()
 	}
 	if !yes {
 		if len(m.confirm.del) > 0 {

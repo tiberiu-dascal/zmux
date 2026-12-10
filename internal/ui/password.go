@@ -71,6 +71,9 @@ func (m *Model) updatePassword(msg tea.KeyMsg) tea.Cmd {
 		if purpose == "preview" {
 			return m.unlockPreview(path, pw, tries)
 		}
+		if purpose == "append" {
+			return m.checkAppend(pw, tries)
+		}
 		return m.runExtract(path, f, pw, tries, entry)
 	}
 	var cmd tea.Cmd
@@ -91,6 +94,9 @@ func (m *Model) unlockPreview(path, pw string, tries int) tea.Cmd {
 // handlePasswordResult reacts to an extract that failed on the password. It
 // reports whether it took over the result.
 func (m *Model) handlePasswordResult(d opDoneMsg) (tea.Cmd, bool) {
+	if d.kind == "append" {
+		return m.appendPasswordResult(d)
+	}
 	switch {
 	case errors.Is(d.err, archive.ErrPasswordRequired):
 		m.op = nil

@@ -34,6 +34,7 @@ Run `zmux` with no arguments; it starts in the current directory.
 | `ctrl+d` / `ctrl+u` | half page down / up |
 | `space` | mark / unmark entry |
 | `a` | create an archive from the marked entries (or the entry under the cursor) |
+| `A` | add the marked entries (or the one under the cursor) to the top level of an existing archive; type or confirm the archive in the prompt (it defaults to the archive under the cursor when files are marked) |
 | `x` | extract the archive under the cursor |
 | `d` | move the marked entries (or the one under the cursor) to the trash, after a Yes/No dialog (`y`/`n`, `h`/`l` to switch, `enter` to confirm; No is the default) |
 | `D` | delete the marked entries (or the one under the cursor) permanently, after a Yes/No dialog that says it cannot be undone. A folder's contents are named in the dialog |
@@ -72,6 +73,15 @@ always shown as `^X` (for example `^[` for ESC).
 Zip and 7z archives can be created compressed (the default) or with
 **Compress** set to off. Store-only archives are written without compression,
 which is much faster for large folders but gives a larger file.
+
+Adding to an existing archive (`A`) works for zip, 7z and tar, including
+tar.gz, tar.bz2, tar.xz and tar.zst; rar and single-file `.gz`/`.xz`/... cannot
+be modified. The work is done on a temporary copy that replaces the archive only
+on success, so a failure or cancel leaves it unchanged (it needs free space equal
+to the archive's size). If an entry with the same name is already at the top
+level, zmux asks before replacing it; in a tar the newer copy is appended and wins
+when extracting. Compressed tars are decompressed and recompressed, so large ones
+are slow. Encrypted zip and 7z archives ask for the password.
 
 Extraction goes into a new folder next to the archive, named after it with the
 archive extensions removed (`a.tar.zst` -> `a/`). If that folder exists, zmux
@@ -178,7 +188,7 @@ half_page_down = "ctrl+f"
 ```
 
 Actions: `move_down`, `move_up`, `parent`, `enter`, `first`, `last`,
-`half_page_down`, `half_page_up`, `toggle_mark`, `create`, `extract`,
+`half_page_down`, `half_page_up`, `toggle_mark`, `create`, `append`, `extract`,
 `delete`, `delete_permanent`, `focus_explorer`, `focus_preview`, `search`, `cancel`, `help`, `settings`,
 `quit`. An empty list (`extract = []`) leaves an action unbound.
 

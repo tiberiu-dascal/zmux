@@ -44,6 +44,7 @@ type mode int
 const (
 	modeNormal mode = iota
 	modeCreate
+	modeAppend
 	modeConfirm
 	modeHelp
 	modeSettings
@@ -101,6 +102,8 @@ type Model struct {
 	quitAfterOp bool
 
 	cp   createPrompt
+	app  appendPrompt
+	ap   appendFlow
 	pw   pwPrompt
 	pvPW pvPassword
 	// listAnyway is the large archive whose listing was requested with p or /.
@@ -292,6 +295,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case opDoneMsg:
 		return m, m.finishOp(msg)
 
+	case appendCheckMsg:
+		return m, m.appendChecked(msg)
+
 	case progressTickMsg:
 		// Ignore ticks from an operation that has finished or been replaced.
 		if m.op == nil || m.op != msg.op || m.op.prog == nil {
@@ -304,6 +310,8 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch m.mode {
 		case modeCreate:
 			return m, m.updateCreate(msg)
+		case modeAppend:
+			return m, m.updateAppend(msg)
 		case modeConfirm:
 			return m, m.updateConfirm(msg)
 		case modeSettings:
@@ -388,6 +396,8 @@ func (m *Model) handleKey(key string) tea.Cmd {
 		}
 	case keymap.Create:
 		return m.openCreate()
+	case keymap.Append:
+		return m.openAppend()
 	case keymap.Extract:
 		return m.startExtract()
 	case keymap.Delete:

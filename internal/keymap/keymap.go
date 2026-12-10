@@ -23,6 +23,7 @@ const (
 	HalfUp        Action = "half_page_up"
 	ToggleMark    Action = "toggle_mark"
 	Create        Action = "create"
+	Append        Action = "append"
 	Extract       Action = "extract"
 	Delete        Action = "delete"
 	DeletePerm    Action = "delete_permanent"
@@ -36,7 +37,7 @@ const (
 )
 
 // Actions lists every action in help-display order.
-var Actions = []Action{MoveDown, MoveUp, Parent, Enter, First, Last, HalfDown, HalfUp, ToggleMark, Create, Extract, Delete, DeletePerm, FocusExplorer, FocusPreview, Search, Cancel, Help, Settings, Quit}
+var Actions = []Action{MoveDown, MoveUp, Parent, Enter, First, Last, HalfDown, HalfUp, ToggleMark, Create, Append, Extract, Delete, DeletePerm, FocusExplorer, FocusPreview, Search, Cancel, Help, Settings, Quit}
 
 // Defaults are the built-in bindings.
 var Defaults = map[Action][]string{
@@ -50,6 +51,7 @@ var Defaults = map[Action][]string{
 	HalfUp:        {"ctrl+u"},
 	ToggleMark:    {" "},
 	Create:        {"a"},
+	Append:        {"A"},
 	Extract:       {"x"},
 	Delete:        {"d"},
 	DeletePerm:    {"D"},

@@ -39,7 +39,7 @@ func (m *Model) beginOp(kind, label string) (context.Context, bool) {
 	ctx, cancel := context.WithCancel(context.Background())
 	m.op = &operation{kind: kind, label: label, cancel: cancel}
 	m.status = ""
-	titles := map[string]string{"create": "Creating archive", "extract": "Extracting archive", "delete": "Deleting"}
+	titles := map[string]string{"create": "Creating archive", "extract": "Extracting archive", "delete": "Deleting", "append": "Adding to archive"}
 	m.showNotice(notice{title: titles[kind], body: titles[kind] + ": " + label + " …", busy: true})
 	return ctx, true
 }
@@ -214,6 +214,9 @@ func (m *Model) finishOp(d opDoneMsg) tea.Cmd {
 			done = "deleted"
 		}
 		m.setStatus(fmt.Sprintf("Cancelled; %d item(s) already %s", d.count, done))
+	case cancelled && d.kind == "append":
+		m.closeBusyNotice()
+		m.setStatus("Cancelled; the archive is unchanged")
 	case cancelled:
 		m.closeBusyNotice()
 		m.setStatus("Cancelled; partial output was removed")
@@ -225,6 +228,9 @@ func (m *Model) finishOp(d opDoneMsg) tea.Cmd {
 		m.showNotice(notice{title: "Moved to trash", body: fmt.Sprintf("Moved %d item(s) to the trash", d.count)})
 	case d.kind == "extract":
 		m.showNotice(notice{title: "Extracted", body: "Extracted to " + filepath.Base(d.path) + "/"})
+	case d.kind == "append":
+		m.showNotice(notice{title: "Added to archive", body: "Added to " + filepath.Base(d.path)})
+		clear(m.marks)
 	default:
 		m.showNotice(notice{title: "Archive created", body: filepath.Base(d.path)})
 		clear(m.marks)

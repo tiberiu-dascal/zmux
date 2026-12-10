@@ -121,42 +121,17 @@ func (r *Registry) Create(ctx context.Context, o CreateOpts) (string, error) {
 	stdin := stdinFor(b, o.Password, true)
 	switch b.Kind {
 	case "zip":
-		// zip stores a folder symlink as a bare link, and refuses "link/",
-		// so the contents of linked folders are passed as a file list.
-		plain, list, err := zipLinkedSources(o.Sources, names)
+		var list string
+		var err error
+		args, list, err = zipArgs(work, tmp, o.Password, o.Store, o.Sources, names)
 		if err != nil {
 			return "", err
 		}
-		names = plain
 		if list != "" {
 			stdin = list
 		}
-		head := []string{"-r", "-y", "-b", work}
-		if o.Store {
-			head = append(head, "-0")
-		}
-		if list != "" {
-			head = append(head, "-@")
-		}
-		if o.Password != "" {
-			head = append(head, "-P", o.Password)
-		}
-		args = append(append(head, tmp, "--"), names...)
 	case "7z":
-		names = followLinkedDirs(o.Sources, names)
-		head := []string{"a", "-y", "-bd", "-bb1", "-bso1"}
-		if o.Store {
-			head = append(head, "-mx=0")
-		}
-		if o.Password != "" {
-			head = append(head, "-p")
-			if o.Format == SevenZ {
-				head = append(head, "-mhe=on")
-			} else {
-				head = append(head, "-tzip", "-mem=AES256")
-			}
-		}
-		args = append(append(head, tmp, "--"), names...)
+		args = sevenArgs(o.Format, tmp, o.Password, o.Store, o.Sources, names)
 	case "tar":
 		flag := map[Format]string{Tar: "-cvf", TarGz: "-czvf", TarBz2: "-cjvf", TarXz: "-cJvf"}[o.Format]
 		head := []string{flag, tmp}
@@ -189,6 +164,46 @@ func (r *Registry) Create(ctx context.Context, o CreateOpts) (string, error) {
 		return "", err
 	}
 	return final, nil
+}
+
+// zipArgs returns the zip arguments that add the sources, named names, to the
+// archive out, which is created if missing. list, when not empty, must be fed
+// to zip's stdin: zip stores a folder symlink as a bare link and refuses
+// "link/", so the contents of linked folders are passed as a file list.
+func zipArgs(work, out, password string, store bool, sources, names []string) (args []string, list string, err error) {
+	plain, list, err := zipLinkedSources(sources, names)
+	if err != nil {
+		return nil, "", err
+	}
+	head := []string{"-r", "-y", "-b", work}
+	if store {
+		head = append(head, "-0")
+	}
+	if list != "" {
+		head = append(head, "-@")
+	}
+	if password != "" {
+		head = append(head, "-P", password)
+	}
+	return append(append(head, out, "--"), plain...), list, nil
+}
+
+// sevenArgs returns the 7z arguments that add the sources to the archive out.
+func sevenArgs(f Format, out, password string, store bool, sources, names []string) []string {
+	names = followLinkedDirs(sources, names)
+	head := []string{"a", "-y", "-bd", "-bb1", "-bso1"}
+	if store {
+		head = append(head, "-mx=0")
+	}
+	if password != "" {
+		head = append(head, "-p")
+		if f == SevenZ {
+			head = append(head, "-mhe=on")
+		} else {
+			head = append(head, "-tzip", "-mem=AES256")
+		}
+	}
+	return append(append(head, out, "--"), names...)
 }
 
 func isSymlinkDir(p string) bool {

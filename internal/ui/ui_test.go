@@ -70,7 +70,7 @@ func pump(m *Model, cmd tea.Cmd) {
 		for _, c := range v {
 			pump(m, c)
 		}
-	case debounceMsg, previewMsg, opDoneMsg, browseMsg:
+	case debounceMsg, previewMsg, opDoneMsg, browseMsg, appendCheckMsg:
 		_, next := m.Update(v)
 		pump(m, next)
 	}

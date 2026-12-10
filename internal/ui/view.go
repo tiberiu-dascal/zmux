@@ -44,6 +44,8 @@ func (m *Model) View() string {
 		body = m.centered(m.helpBox())
 	case modeCreate:
 		body = m.centered(m.createBox())
+	case modeAppend:
+		body = m.centered(m.appendBox())
 	case modePassword:
 		body = m.centered(m.passwordBox())
 	case modeNotice:
@@ -314,7 +316,7 @@ func (m *Model) statusBar() string {
 	var left string
 	switch {
 	case m.op != nil:
-		verb := map[string]string{"extract": "Extracting", "create": "Creating", "delete": "Deleting"}[m.op.kind]
+		verb := map[string]string{"extract": "Extracting", "create": "Creating", "append": "Adding to", "delete": "Deleting"}[m.op.kind]
 		left = fmt.Sprintf(" %s %s %s  (%s to cancel)", m.spin.View(), verb, m.op.label, m.keyHint(keymap.Cancel))
 	case m.status != "":
 		st := m.st.barKey
@@ -368,7 +370,7 @@ func (m *Model) hints(w int) string {
 			text string
 		}{
 			{keymap.MoveDown, "down"}, {keymap.Enter, "open"}, {keymap.Parent, "back"},
-			{keymap.ToggleMark, "mark"}, {keymap.Create, "create"}, {keymap.Extract, "extract"},
+			{keymap.ToggleMark, "mark"}, {keymap.Create, "create"}, {keymap.Append, "append"}, {keymap.Extract, "extract"},
 			{keymap.Delete, "delete"}, {keymap.FocusPreview, "preview"},
 		} {
 			if ks := m.keys.Keys(h.a); len(ks) > 0 {
@@ -424,7 +426,7 @@ func (m *Model) helpBox() string {
 		keymap.MoveDown: "move down", keymap.MoveUp: "move up", keymap.Parent: "parent directory",
 		keymap.Enter: "enter directory", keymap.First: "first entry", keymap.Last: "last entry",
 		keymap.HalfDown: "half page down", keymap.HalfUp: "half page up", keymap.ToggleMark: "toggle mark",
-		keymap.Create: "create archive", keymap.Extract: "extract archive / selected entry", keymap.Delete: "move to trash", keymap.DeletePerm: "delete permanently",
+		keymap.Create: "create archive", keymap.Append: "add marked files to an existing archive", keymap.Extract: "extract archive / selected entry", keymap.Delete: "move to trash", keymap.DeletePerm: "delete permanently",
 		keymap.FocusExplorer: "focus explorer", keymap.FocusPreview: "focus preview (browse archive)", keymap.Search: "search inside archive", keymap.Cancel: "cancel operation",
 		keymap.Help: "this help", keymap.Settings: "settings menu", keymap.Quit: "quit",
 	}
