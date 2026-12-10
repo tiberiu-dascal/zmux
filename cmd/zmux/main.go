@@ -15,9 +15,16 @@ import (
 	"zmux/internal/ui"
 )
 
+// version is set at build time with -ldflags "-X main.version=...".
+var version = "dev"
+
 func main() {
+	if len(os.Args) == 2 && (os.Args[1] == "--version" || os.Args[1] == "-v") {
+		fmt.Println("zmux", version)
+		return
+	}
 	if len(os.Args) > 1 {
-		fmt.Fprintln(os.Stderr, "usage: zmux   (no arguments; starts in the current directory)")
+		fmt.Fprintln(os.Stderr, "usage: zmux [--version]   (starts in the current directory)")
 		os.Exit(2)
 	}
 	cwd, err := os.Getwd()

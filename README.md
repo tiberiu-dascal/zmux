@@ -209,9 +209,15 @@ make            # host binary and linux/darwin builds into dist/
 make build      # host binary only, dist/zmux
 make linux      # linux amd64 and arm64
 make darwin     # macOS amd64 and arm64
+make package    # .tar.gz per binary plus checksums.txt in dist/
 make check      # go vet and go test
 make help       # list all targets
 ```
+
+`zmux --version` prints the build version. Every push to `main` runs the tests
+(CI workflow) and replaces the **Latest build (main)** pre-release on GitHub with
+fresh linux and macOS binaries (amd64 and arm64) and a `checksums.txt`.
+
 
 Binaries are built with `CGO_ENABLED=0`, as `go build -o dist/zmux ./cmd/zmux`
 would. They go in `dist/`, which is git-ignored.

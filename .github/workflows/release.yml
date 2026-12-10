@@ -1,0 +1,39 @@
+name: Latest build
+
+# Every push to main rebuilds the binaries and replaces the "latest" pre-release.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: latest-build
+  cancel-in-progress: true
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install archive tools
+        run: sudo apt-get update && sudo apt-get install -y zip unzip p7zip-full libarchive-tools zstd xz-utils bzip2
+      - run: make check
+      - name: Build and package
+        run: make clean package VERSION="main-${GITHUB_SHA::7}"
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --cleanup-tag --yes || true
+          gh release create latest dist/*.tar.gz dist/checksums.txt \
+            --target "$GITHUB_SHA" --prerelease \
+            --title "Latest build (main)" \
+            --notes "Automatic build of commit $GITHUB_SHA. Binaries for linux and macOS (amd64, arm64); verify with checksums.txt."
