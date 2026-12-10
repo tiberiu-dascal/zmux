@@ -76,7 +76,9 @@ type Model struct {
 	w, h int
 	cwd  string
 
+	all     []fs.Entry // the whole folder; entries is the part matching the search
 	entries []fs.Entry
+	ex      exSearch
 	cursor  int
 	offset  int
 	marks   map[string]bool
@@ -167,7 +169,8 @@ func (m *Model) load(dir, selectName string) error {
 		// drop them rather than let a later delete or create act on them.
 		clear(m.marks)
 	}
-	m.cwd, m.entries = dir, es
+	m.cwd, m.all, m.entries = dir, es, es
+	m.ex = exSearch{}
 	m.cursor, m.offset = 0, 0
 	if selectName != "" {
 		for i, e := range es {
@@ -190,7 +193,7 @@ func (m *Model) current() (fs.Entry, bool) {
 
 func (m *Model) rows() int {
 	_, _, _, _, exH := m.dims()
-	r := exH - 2 - 1 // borders and header line
+	r := exH - 2 - 1 - m.exHeader() // borders, header and search lines
 	if r < 1 {
 		r = 1
 	}
@@ -235,7 +238,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.status, m.statusErr = "", false
 		// A terminal may deliver keys typed quickly, or a held key repeating,
 		// as one message. Handle each key in turn, as if typed one by one.
-		if km.Type == tea.KeyRunes && len(km.Runes) > 1 && m.mode == modeNormal && !m.br.searching {
+		if km.Type == tea.KeyRunes && len(km.Runes) > 1 && m.mode == modeNormal && !m.br.searching && !m.ex.searching {
 			var cmds []tea.Cmd
 			for _, r := range km.Runes {
 				_, cmd := m.update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
@@ -327,12 +330,18 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.br.searching && m.pvFocus && m.brActive() {
 			return m, m.updateSearch(msg)
 		}
+		if m.ex.searching && !m.pvFocus {
+			return m, m.updateExplorerSearch(msg)
+		}
 		return m, m.handleKey(msg.String())
 	}
 	return m, nil
 }
 
 func (m *Model) handleKey(key string) tea.Cmd {
+	if key == "esc" && !m.pvFocus && m.ex.filter != "" {
+		return m.clearExplorerSearch()
+	}
 	if m.pvFocus && m.brActive() {
 		if cmd, ok := m.browseKey(key); ok {
 			return cmd
@@ -353,6 +362,10 @@ func (m *Model) handleKey(key string) tea.Cmd {
 		m.pvFocus = true
 		return m.maybeBrowse()
 	case keymap.Search:
+		if !m.pvFocus {
+			m.startExplorerSearch()
+			return nil
+		}
 		if m.pv.kind == pvLarge {
 			m.setStatus("Listing the large archive - press / again to search once it is listed")
 			return m.requestListing()

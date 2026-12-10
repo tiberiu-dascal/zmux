@@ -39,7 +39,7 @@ Run `zmux` with no arguments; it starts in the current directory.
 | `d` | move the marked entries (or the one under the cursor) to the trash, after a Yes/No dialog (`y`/`n`, `h`/`l` to switch, `enter` to confirm; No is the default) |
 | `D` | delete the marked entries (or the one under the cursor) permanently, after a Yes/No dialog that says it cannot be undone. A folder's contents are named in the dialog |
 | `p` / `e` | focus the preview pane / the explorer. On an archive, `p` opens its contents as a tree (see below); elsewhere `j`/`k`/`ctrl+d`/`ctrl+u`/`g`/`G` scroll the preview. The focused pane has an accent border |
-| `/` | search inside the archive under the cursor by file name |
+| `/` | search the focused pane by name: the explorer's current folder, or (preview focused) the archive tree |
 | `ctrl+c` | cancel the running operation (partial output is removed) |
 | `,` | open the settings menu (theme, background, key bindings) |
 | `?` | help (shows effective keys and config warnings) |
@@ -90,11 +90,19 @@ uses `a_N` where `N` is one more than the highest existing `a_N` (or `1`).
 A source that is a symlink to a folder is archived with the folder's contents
 under the link's name (links found inside folders are kept as links).
 
+## Searching the explorer
+
+Press `/` with the explorer focused to filter the current folder by name
+(case-insensitive substring) as you type. Letters go into the search box, not
+to actions. `up`/`down` move, `enter` keeps the filter, `esc` clears it. The
+filter also clears when you change folder or the listing reloads; marks on
+hidden entries are kept. To search inside an archive, press `p` first, then `/`.
+
 ## Browsing and searching an archive
 
 Archives of 200 MB or more are not listed when the cursor lands on them,
 because listing a compressed archive reads all of it. The preview says so;
-press `p` (or `/`) to list it. While a listing is being read, the preview
+press `p` (or `p` then `/`) to list it. While a listing is being read, the preview
 pane shows "Loading…" (or "Loading full listing…" for the tree) with an
 animated spinner.
 

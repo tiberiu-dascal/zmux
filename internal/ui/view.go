@@ -133,10 +133,16 @@ func borderRole(focused bool) string {
 
 func (m *Model) explorerLines(iw, ih int) []string {
 	lines := []string{m.st.accent.Render(fitLeft(printable(m.cwd), iw))}
+	if m.exHeader() > 0 {
+		lines = append(lines, m.explorerSearchLine())
+	}
 	if len(m.entries) == 0 {
+		if len(m.all) > 0 {
+			return append(lines, m.st.dim.Render("No matches"))
+		}
 		return append(lines, m.st.dim.Render("(empty)"))
 	}
-	rows := ih - 1
+	rows := ih - 1 - m.exHeader()
 	for i := m.offset; i < len(m.entries) && i < m.offset+rows; i++ {
 		e := m.entries[i]
 		marker := "  "
@@ -360,6 +366,10 @@ func (m *Model) hints(w int) string {
 			add(m.keyHint(keymap.FocusExplorer), "explorer")
 			add(m.keyHint(keymap.Help), "help")
 		}
+	} else if m.ex.searching && !m.pvFocus {
+		add("enter", "keep")
+		add("esc", "clear")
+		add("↑/↓", "move")
 	} else if m.pvFocus {
 		add(m.keyHint(keymap.MoveDown)+"/"+m.keyHint(keymap.MoveUp), "scroll")
 		add(m.keyHint(keymap.FocusExplorer), "explorer")
@@ -427,7 +437,7 @@ func (m *Model) helpBox() string {
 		keymap.Enter: "enter directory", keymap.First: "first entry", keymap.Last: "last entry",
 		keymap.HalfDown: "half page down", keymap.HalfUp: "half page up", keymap.ToggleMark: "toggle mark",
 		keymap.Create: "create archive", keymap.Append: "add marked files to an existing archive", keymap.Extract: "extract archive / selected entry", keymap.Delete: "move to trash", keymap.DeletePerm: "delete permanently",
-		keymap.FocusExplorer: "focus explorer", keymap.FocusPreview: "focus preview (browse archive)", keymap.Search: "search inside archive", keymap.Cancel: "cancel operation",
+		keymap.FocusExplorer: "focus explorer", keymap.FocusPreview: "focus preview (browse archive)", keymap.Search: "search the focused pane", keymap.Cancel: "cancel operation",
 		keymap.Help: "this help", keymap.Settings: "settings menu", keymap.Quit: "quit",
 	}
 	lines := []string{m.st.accent.Render("zmux - key bindings"), ""}

@@ -67,7 +67,7 @@ func TestLargeArchiveSearchRequestsListing(t *testing.T) {
 		press(m, "k")
 	}
 	pump(m, m.cursorChanged())
-	press(m, "/")
+	press(m, "p", "/")
 	pump(m, m.cursorChanged())
 	pump(m, m.maybeBrowse())
 	if m.pv.kind != pvArchive {

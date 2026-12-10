@@ -80,7 +80,7 @@ func TestBrowseSearchAndExtractEntry(t *testing.T) {
 
 func TestBrowseSearchNoMatchesAndFromExplorer(t *testing.T) {
 	m := browseFixture(t)
-	press(m, "/") // from the explorer: focus, load, open the input
+	press(m, "p", "/") // focus the preview, load, open the input
 	if !m.pvFocus || !m.br.searching {
 		t.Fatalf("search from explorer: focus=%v searching=%v", m.pvFocus, m.br.searching)
 	}
@@ -94,8 +94,8 @@ func TestSearchOutsideArchiveSaysSo(t *testing.T) {
 	m := newTestModel(t, fixture(t), nil, nil)
 	selectName(t, m, "notes.txt")
 	pump(m, m.cursorChanged())
-	press(m, "/")
-	if m.pvFocus || !strings.Contains(m.status, "inside an archive") {
+	press(m, "p", "/")
+	if !m.pvFocus || !strings.Contains(m.status, "inside an archive") {
 		t.Errorf("status %q focus %v", m.status, m.pvFocus)
 	}
 }
