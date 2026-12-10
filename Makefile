@@ -7,7 +7,7 @@ PKG  := ./cmd/zmux
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 
-.PHONY: all build linux darwin package test vet check run install clean help
+.PHONY: all build linux darwin package screenshots test vet check run install clean help
 
 all: build linux darwin ## Build everything into dist/
 
@@ -30,6 +30,12 @@ package: all ## Pack dist/ binaries into .tar.gz files with checksums
 		case $$f in *.tar.gz) continue;; esac; \
 		tar -czf $$f.tar.gz --transform "s,^$$f$$,$(BIN)," $$f; \
 	done && sha256sum $(BIN)-*.tar.gz > checksums.txt
+
+screenshots: build ## Retake the README screenshots and demo GIF in assets/ (needs vhs, ttyd, ffmpeg, zip, 7z)
+	docs/vhs/demo.sh /tmp/zmux-demo
+	PATH="$(abspath $(DIST)):$$PATH" vhs docs/vhs/screenshots.tape
+	docs/vhs/demo.sh /tmp/zmux-demo
+	PATH="$(abspath $(DIST)):$$PATH" vhs docs/vhs/demo.tape
 
 test: ## Run tests
 	go test ./...
