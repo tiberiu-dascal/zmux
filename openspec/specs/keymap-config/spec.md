@@ -46,3 +46,10 @@ The system SHALL show the currently effective bindings in a help overlay and in 
 #### Scenario: Remapped key
 - **WHEN** `extract` is remapped to `e` and the user opens help
 - **THEN** help lists `e` for extract
+
+### Requirement: Permanent delete action
+The system SHALL provide a `delete_permanent` action, bound to `D` by default, separate from `delete` (`d`, trash).
+
+#### Scenario: Default bindings
+- **WHEN** no keymap override exists
+- **THEN** `d` moves to trash and `D` deletes permanently after confirmation

@@ -8,41 +8,105 @@ import (
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/x/ansi"
+
 	"zmux/internal/archive"
 )
 
-func TestProgressStoreShowsPercentAndETA(t *testing.T) {
+func testStyles(t *testing.T) styles {
+	t.Helper()
+	m := newTestModel(t, fixture(t), nil, nil)
+	return m.st
+}
+
+func joined(l []string) string { return ansi.Strip(strings.Join(l, "\n")) }
+
+func TestProgressStoreShowsPercentCountsAndETA(t *testing.T) {
+	st := testStyles(t)
 	p := newOpProgress(true)
-	p.setTotal(1000)
+	p.setTotals(1000, 10)
 	work := workFolder(t, 250)
 	p.setOutput(work)
 	now := time.Now()
 	p.sample(now)
 	os.WriteFile(filepath.Join(work, "ziXYZ"), make([]byte, 500), 0o644)
 	p.sample(now.Add(time.Second)) // 250 bytes/s
-	lines := p.lines(now)
-	if len(lines) != 2 || !strings.Contains(lines[0], " 50%") {
-		t.Fatalf("lines = %q", lines)
-	}
-	if !strings.Contains(lines[1], "ETA 0:02") {
-		t.Errorf("ETA line = %q", lines[1])
+	p.entry("src/a.go", false)
+	got := joined(p.lines(now, st, 50))
+	for _, want := range []string{" 50%", "1 / 10 entries added", "9 left", "▸ src/a.go", "ETA 0:02"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in:\n%s", want, got)
+		}
 	}
 }
 
 func TestProgressScanningBeforeTotalIsKnown(t *testing.T) {
-	p := newOpProgress(true)
-	if got := p.lines(time.Now()); len(got) != 1 || !strings.Contains(got[0], "Scanning") {
+	p := newOpProgress(false)
+	p.entry("a", false)
+	got := joined(p.lines(time.Now(), testStyles(t), 50))
+	if !strings.Contains(got, "Scanning") || !strings.Contains(got, "1 entries added") || strings.Contains(got, "%") {
 		t.Errorf("lines = %q", got)
 	}
 }
 
-func TestProgressCompressedHasNoPercent(t *testing.T) {
+func TestProgressCompressedFollowsEntries(t *testing.T) {
 	p := newOpProgress(false)
+	p.setTotals(1<<30, 8930)
 	p.setOutput(workFolder(t, 2048))
+	for range 1204 {
+		p.entry("x", false)
+	}
 	p.sample(time.Now())
-	got := p.lines(time.Now())
-	if len(got) != 1 || strings.Contains(got[0], "%") || !strings.Contains(got[0], "2.0 KiB written") {
+	got := joined(p.lines(time.Now(), testStyles(t), 50))
+	for _, want := range []string{" 13%", "1,204 / 8,930 entries added", "7,726 left", "2.0 KiB written", "elapsed"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in:\n%s", want, got)
+		}
+	}
+}
+
+func TestProgressUnknownTotalOmitsPercent(t *testing.T) {
+	p := newOpProgress(false)
+	p.scanFailed()
+	p.entry("a", false)
+	got := joined(p.lines(time.Now(), testStyles(t), 50))
+	if strings.Contains(got, "%") || strings.Contains(got, "Scanning") || strings.Contains(got, " left") || !strings.Contains(got, "1 entries added") {
 		t.Errorf("lines = %q", got)
+	}
+}
+
+func TestProgressAddedNeverExceedsTotal(t *testing.T) {
+	p := newOpProgress(false)
+	p.setTotals(0, 2)
+	for range 5 {
+		p.entry("x", false)
+	}
+	got := joined(p.lines(time.Now(), testStyles(t), 50))
+	if !strings.Contains(got, "2 / 2 entries") || !strings.Contains(got, "100%") {
+		t.Errorf("lines = %q", got)
+	}
+}
+
+func TestProgressCurrentEntryKeepsNameWhenTruncated(t *testing.T) {
+	p := newOpProgress(false)
+	p.setTotals(0, 1)
+	p.entry("very/long/directory/structure/that/goes/on/and/on/final-name.txt", false)
+	for _, l := range p.lines(time.Now(), testStyles(t), 30) {
+		if w := cellWidth(l); strings.HasPrefix(ansi.Strip(l), "▸") && w > 30 {
+			t.Errorf("line is %d cells wide: %q", w, ansi.Strip(l))
+		}
+	}
+	got := joined(p.lines(time.Now(), testStyles(t), 30))
+	if !strings.Contains(got, "very/") || !strings.Contains(got, "name.txt") || !strings.Contains(got, "…") {
+		t.Errorf("lines = %q", got)
+	}
+}
+
+func TestCommas(t *testing.T) {
+	for n, want := range map[int64]string{0: "0", 999: "999", 1000: "1,000", 1234567: "1,234,567"} {
+		if got := commas(n); got != want {
+			t.Errorf("commas(%d) = %q, want %q", n, got, want)
+		}
 	}
 }
 
@@ -110,12 +174,13 @@ func indexOf(fs []archive.Format, f archive.Format) int {
 func TestBusyDialogShowsProgress(t *testing.T) {
 	m := newTestModel(t, fixture(t), nil, nil)
 	p := newOpProgress(true)
-	p.setTotal(1000)
+	p.setTotals(1000, 4)
+	p.entry("src/a.txt", false)
 	p.setOutput(workFolder(t, 500))
 	p.sample(time.Now())
 	m.op = &operation{kind: "create", label: "x.zip", prog: p}
 	m.showNotice(notice{title: "Creating archive", body: "Creating archive: x.zip …", busy: true})
-	if v := m.View(); !strings.Contains(v, " 50%") || !strings.Contains(v, "ETA") {
+	if v := m.View(); !strings.Contains(v, " 50%") || !strings.Contains(v, "ETA") || !strings.Contains(v, "src/a.txt") {
 		t.Fatalf("busy dialog has no progress:\n%s", v)
 	}
 	m.op = nil

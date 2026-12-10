@@ -97,6 +97,7 @@ type Model struct {
 
 	op          *operation
 	spin        spinner.Model
+	lspin       spinner.Model // listing pending in the preview pane
 	quitAfterOp bool
 
 	cp   createPrompt
@@ -115,7 +116,7 @@ func New(opt Options) *Model {
 		src: opt.Source, reg: opt.Registry, keys: opt.Keys, th: opt.Theme,
 		opaque: opt.Opaque, st: newStyles(opt.Theme, opt.Opaque), warnings: opt.Warnings,
 		cfg: opt.Config, cfgPath: opt.ConfigPath,
-		cwd: opt.StartDir, marks: map[string]bool{}, spin: sp,
+		cwd: opt.StartDir, marks: map[string]bool{}, spin: sp, lspin: spinner.New(spinner.WithSpinner(spinner.Dot)),
 	}
 	m.cfg.Opaque = opt.Opaque || opt.Config.Opaque
 	m.opaque = m.cfg.Opaque
@@ -272,6 +273,15 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case spinner.TickMsg:
+		if msg.ID == m.lspin.ID() {
+			// The chain ends as soon as no listing is pending.
+			if !m.listingPending() {
+				return m, nil
+			}
+			var cmd tea.Cmd
+			m.lspin, cmd = m.lspin.Update(msg)
+			return m, cmd
+		}
 		if m.op == nil {
 			return m, nil
 		}

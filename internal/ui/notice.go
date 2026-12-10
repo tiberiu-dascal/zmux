@@ -84,7 +84,7 @@ func (m *Model) noticeBox() string {
 	n := m.notice
 	body := n.body
 	if n.busy && m.op != nil && m.op.prog != nil {
-		body += "\n\n" + strings.Join(m.op.prog.lines(time.Now()), "\n")
+		body += "\n\n" + strings.Join(m.op.prog.lines(time.Now(), m.st, min(60, m.w-8)), "\n")
 	}
 	var last string
 	if n.busy {

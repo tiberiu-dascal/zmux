@@ -112,9 +112,20 @@ func (m *Model) startPreview(gen int) tea.Cmd {
 	if m.pvPW.path == e.Path {
 		pw = m.pvPW.pw
 	}
-	return func() tea.Msg {
+	run := func() tea.Msg {
 		return previewMsg{gen: gen, pv: buildPreview(ctx, reg, src, e, pw, list)}
 	}
+	return tea.Batch(m.lspin.Tick, run)
+}
+
+// listingPending reports whether the preview pane is waiting for a listing.
+func (m *Model) listingPending() bool {
+	return m.pv.kind == pvLoading || m.br.loading
+}
+
+// loadingLine is text with the listing spinner in front of it.
+func (m *Model) loadingLine(text string) string {
+	return m.st.accent.Render(m.lspin.View()) + " " + m.st.dim.Render(text)
 }
 
 func buildPreview(ctx context.Context, reg *archive.Registry, src fs.Source, e fs.Entry, pw string, list bool) preview {

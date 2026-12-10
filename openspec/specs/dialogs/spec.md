@@ -31,11 +31,11 @@ The system SHALL show operation failures, unreadable folders and missing-tool er
 - **THEN** a dialog shows the tool's error until the user presses OK
 
 ### Requirement: Yes/No confirmation dialogs
-The system SHALL ask for deletion, archive overwrite and key reassignment with a dialog showing Yes and No buttons, focusing No by default, and SHALL accept `y`, `n`, `esc`, left/right (or `h`/`l`, `tab`) to move and `enter` to choose.
+The system SHALL ask for moving to trash, permanent deletion, archive overwrite and key reassignment with a dialog showing Yes and No buttons, focusing No by default, and SHALL accept `y`, `n`, `esc`, left/right (or `h`/`l`, `tab`) to move and `enter` to choose. The permanent-delete dialog SHALL state it cannot be undone and name a folder's contents.
 
 #### Scenario: Default is safe
 - **WHEN** the delete dialog opens and the user presses `enter`
-- **THEN** nothing is deleted
+- **THEN** nothing is deleted or trashed
 
 #### Scenario: Confirm
 - **WHEN** the user moves to Yes and presses `enter`

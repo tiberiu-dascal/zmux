@@ -63,10 +63,11 @@ func (m *Model) maybeBrowse() tea.Cmd {
 	if m.pvPW.path == path {
 		pw = m.pvPW.pw
 	}
-	return func() tea.Msg {
+	run := func() tea.Msg {
 		res, err := reg.ListPassword(ctx, path, f, archive.MaxBrowseEntries, pw)
 		return browseMsg{gen: gen, res: res, err: err}
 	}
+	return tea.Batch(m.lspin.Tick, run)
 }
 
 func (m *Model) browseLoaded(msg browseMsg) {
@@ -222,7 +223,7 @@ func (m *Model) treeContent() []string {
 	dim := m.st.dim
 	switch {
 	case b.loading:
-		return []string{dim.Render("Loading full listing…")}
+		return []string{m.loadingLine("Loading full listing…")}
 	case b.err != "":
 		return []string{m.st.err.Render(b.err)}
 	case b.tr == nil:

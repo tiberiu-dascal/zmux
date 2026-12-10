@@ -18,6 +18,9 @@ type styles struct {
 	border                                            lipgloss.Style
 	bar, barKey                                       lipgloss.Style
 	modal                                             lipgloss.Style
+	// progress dialog text; each carries the dialog background so that a
+	// reset inside a line does not leave the rest of it unpainted
+	pFill, pDim, pText, pDir, pArch, pDone lipgloss.Style
 }
 
 // withBg paints the theme background unless the terminal's own should show.
@@ -50,6 +53,11 @@ func newStyles(t theme.Theme, opaque bool) styles {
 		Background(bg).Foreground(t.Color("foreground")).
 		Border(lipgloss.RoundedBorder()).BorderForeground(t.Color("accent")).BorderBackground(bg).
 		Padding(0, 1)
+	pm := func(role string) lipgloss.Style {
+		return lipgloss.NewStyle().Background(bg).Foreground(t.Color(role))
+	}
+	s.pFill, s.pDim, s.pText = pm("accent").Bold(true), pm("muted"), pm("foreground")
+	s.pDir, s.pArch, s.pDone = pm("directory").Bold(true), pm("archive"), pm("marked").Bold(true)
 	return s
 }
 

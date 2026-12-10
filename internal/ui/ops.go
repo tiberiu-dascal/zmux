@@ -68,16 +68,23 @@ func (m *Model) startCreate(o archive.CreateOpts) tea.Cmd {
 	prog := newOpProgress(o.Store)
 	m.op.prog = prog
 	o.OnOutput = prog.setOutput
+	parent := archive.CommonParent(o.Sources)
+	o.OnEntry = func(p string) {
+		prog.entry(p, strings.HasSuffix(p, "/") || isDirAt(parent, p))
+	}
 	reg := m.reg
+	folders := reg.ReportsFolders(o.Format, o.Password)
 	run := func() tea.Msg {
-		if o.Store {
-			// The total is only needed for the percentage; if it cannot be
-			// counted, the dialog shows bytes without one.
-			total, err := archive.SourceSize(ctx, o.Sources)
-			if err == nil {
-				prog.setTotal(total)
+		// Counting runs beside the tool. If it fails the dialog shows
+		// entries added without a total.
+		go func() {
+			t, err := archive.Scan(ctx, o.Sources)
+			if err != nil {
+				prog.scanFailed()
+				return
 			}
-		}
+			prog.setTotals(t.Bytes, t.Entries(folders))
+		}()
 		out, err := reg.Create(ctx, o)
 		return opDoneMsg{kind: "create", path: out, err: err}
 	}
@@ -276,4 +283,11 @@ func capitalize(s string) string {
 		return s
 	}
 	return string(unicode.ToUpper(r)) + s[n:]
+}
+
+// isDirAt reports whether rel, as a tool names an entry, is a folder under
+// parent. Tools that do not mark folders with a trailing slash need this.
+func isDirAt(parent, rel string) bool {
+	fi, err := os.Stat(filepath.Join(parent, rel))
+	return err == nil && fi.IsDir()
 }

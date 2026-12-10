@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -28,6 +29,43 @@ func (c *cappedBuffer) Write(p []byte) (int, error) {
 		}
 	}
 	return len(p), nil
+}
+
+// maxLine bounds how much of one line a lineWriter keeps.
+const maxLine = 8192
+
+// lineWriter splits what is written to it into lines and passes each to fn
+// without keeping any of the output. An overlong line is cut to maxLine bytes.
+type lineWriter struct {
+	fn  func(string)
+	buf []byte
+}
+
+func (w *lineWriter) Write(p []byte) (int, error) {
+	n := len(p)
+	for len(p) > 0 {
+		i := bytes.IndexByte(p, '\n')
+		if i < 0 {
+			if room := maxLine - len(w.buf); room > 0 {
+				w.buf = append(w.buf, p[:min(room, len(p))]...)
+			}
+			break
+		}
+		if room := maxLine - len(w.buf); room > 0 {
+			w.buf = append(w.buf, p[:min(room, i)]...)
+		}
+		w.flush()
+		p = p[i+1:]
+	}
+	return n, nil
+}
+
+// flush passes a pending partial line on, if there is one.
+func (w *lineWriter) flush() {
+	if len(w.buf) > 0 {
+		w.fn(strings.TrimSuffix(string(w.buf), "\r"))
+		w.buf = w.buf[:0]
+	}
 }
 
 // newCmd builds a command in its own process group so that cancellation
@@ -71,12 +109,37 @@ func runGroup(ctx context.Context, dir string, stdout io.Writer, name string, ar
 // tool's stdin is closed, so it can never wait for input. When stdout is not
 // redirected it is captured alongside stderr for error classification.
 func runGroupIn(ctx context.Context, dir, stdin string, stdout io.Writer, name string, args ...string) error {
+	return runTool(ctx, dir, stdin, stdout, nil, name, args...)
+}
+
+// runGroupLines is runGroupIn that also hands every line the tool writes, on
+// stdout or stderr, to onLine (when not nil). The lines are still captured for
+// error messages.
+func runGroupLines(ctx context.Context, dir, stdin string, onLine func(string), name string, args ...string) error {
+	return runTool(ctx, dir, stdin, nil, onLine, name, args...)
+}
+
+func runTool(ctx context.Context, dir, stdin string, stdout io.Writer, onLine func(string), name string, args ...string) error {
 	cmd, stderr := newCmd(ctx, dir, name, args...)
 	cmd.Stdout = stdout
 	var out *cappedBuffer
 	if stdout == nil {
 		out = &cappedBuffer{n: 4096}
 		cmd.Stdout = out
+	}
+	if onLine != nil {
+		// Stdout and stderr are copied by separate goroutines.
+		var mu sync.Mutex
+		locked := func(l string) {
+			mu.Lock()
+			defer mu.Unlock()
+			onLine(l)
+		}
+		so, se := &lineWriter{fn: locked}, &lineWriter{fn: locked}
+		defer so.flush()
+		defer se.flush()
+		cmd.Stdout = io.MultiWriter(cmd.Stdout, so)
+		cmd.Stderr = io.MultiWriter(cmd.Stderr, se)
 	}
 	if stdin != "" {
 		cmd.Stdin = strings.NewReader(stdin)

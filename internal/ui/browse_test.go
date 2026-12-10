@@ -6,6 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/charmbracelet/bubbles/spinner"
+	"github.com/charmbracelet/x/ansi"
+
 	"zmux/internal/archive"
 )
 
@@ -113,4 +116,46 @@ func TestBrowseProtectedReusesPassword(t *testing.T) {
 	if m.mode == modePassword {
 		t.Error("password should be reused for entry extraction")
 	}
+}
+
+func TestListingSpinnerAnimatesOnlyWhileLoading(t *testing.T) {
+	m := newTestModel(t, fixture(t), nil, nil)
+	tick := m.lspin.Tick().(spinner.TickMsg)
+
+	m.pv = preview{path: "x", kind: pvLoading}
+	if !strings.Contains(ansi.Strip(m.View()), "Loading…") {
+		t.Fatalf("loading line missing:\n%s", m.View())
+	}
+	before := m.lspin.View()
+	if _, cmd := m.Update(tick); cmd == nil || m.lspin.View() == before {
+		t.Fatal("tick while loading should advance the frame and re-arm")
+	}
+
+	m.pv = preview{path: "x", kind: pvNote, note: "n"}
+	tick = m.lspin.Tick().(spinner.TickMsg)
+	if _, cmd := m.Update(tick); cmd != nil {
+		t.Fatal("tick after loading ended should stop the chain")
+	}
+}
+
+func TestFullListingLoadingShowsSpinner(t *testing.T) {
+	m := newTestModel(t, fixture(t), nil, nil)
+	m.br = browse{path: "x", loading: true}
+	m.pv = preview{path: "x", kind: pvArchive}
+	if got := strings.Join(m.treeContent(), "\n"); !strings.Contains(ansi.Strip(got), "Loading full listing…") || !strings.Contains(got, m.lspin.View()) {
+		t.Fatalf("tree loading line = %q", got)
+	}
+	if !m.listingPending() {
+		t.Fatal("browse loading should count as pending")
+	}
+}
+
+func TestOperationSpinnerStillTicks(t *testing.T) {
+	m := newTestModel(t, fixture(t), nil, nil)
+	m.op = &operation{kind: "create"}
+	tick := m.spin.Tick().(spinner.TickMsg)
+	if _, cmd := m.Update(tick); cmd == nil {
+		t.Fatal("operation spinner chain should continue")
+	}
+	m.op = nil
 }

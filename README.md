@@ -16,6 +16,12 @@ archives by driving the standard tools you already have installed (`tar`,
 +--------------------------------------------------------+
 ```
 
+Each pane has its name (Explorer, Preview, Info) in its top border; the
+focused pane's name and border use the accent colour. The status bar shows the
+most useful keys as bound in your configuration, always ending with the
+settings, help and quit keys; on a narrow terminal the hints at the end of the
+list are dropped first.
+
 Run `zmux` with no arguments; it starts in the current directory.
 
 ## Default keys
@@ -40,10 +46,12 @@ Run `zmux` with no arguments; it starts in the current directory.
 
 Create, extract and delete run in a modal dialog with a spinner that blocks the
 explorer and preview until the operation finishes. Creating an archive also
-shows progress: for a store-only archive a bar with a percentage, the amount
-written, the speed and the time left; for a compressed one the amount written,
-the speed and the time elapsed (the size of compressed output cannot be known
-in advance, so there is no percentage). Then the dialog shows the result
+shows progress in the theme's colours: a bar with a percentage, the entries
+added out of the total and how many are left, the entry being added, and the
+amount written with the speed and the time left (store-only) or elapsed
+(compressed). For a store-only archive the percentage follows bytes; for a
+compressed one it follows entries added, so it is approximate. 7z names files
+but not folders, so its entries are files only. Then the dialog shows the result
 ("Archive created", "Extracted", "Moved to trash") with an OK button (`enter`/`esc`).
 `ctrl+c` cancels while it runs. Failures (for example missing permissions) use
 the same kind of dialog and stay until acknowledged. Short messages in the
@@ -76,7 +84,9 @@ under the link's name (links found inside folders are kept as links).
 
 Archives of 200 MB or more are not listed when the cursor lands on them,
 because listing a compressed archive reads all of it. The preview says so;
-press `p` (or `/`) to list it.
+press `p` (or `/`) to list it. While a listing is being read, the preview
+pane shows "Loading…" (or "Loading full listing…" for the tree) with an
+animated spinner.
 
 Press `p` on an archive to load its whole listing as a collapsible tree in the
 preview pane (the explorer keeps showing the disk):
@@ -185,8 +195,13 @@ nearest 256- or 16-color values.
 ## Build
 
 ```
-CGO_ENABLED=0 go build -o dist/zmux ./cmd/zmux
-CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -o dist/zmux-darwin-arm64 ./cmd/zmux
+make            # host binary and linux/darwin builds into dist/
+make build      # host binary only, dist/zmux
+make linux      # linux amd64 and arm64
+make darwin     # macOS amd64 and arm64
+make check      # go vet and go test
+make help       # list all targets
 ```
 
-Compiled binaries go in `dist/`, which is git-ignored.
+Binaries are built with `CGO_ENABLED=0`, as `go build -o dist/zmux ./cmd/zmux`
+would. They go in `dist/`, which is git-ignored.

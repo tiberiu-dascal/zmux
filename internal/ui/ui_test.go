@@ -846,3 +846,33 @@ func TestEveryFrameLineMeasuresTheSameAsTheTerminal(t *testing.T) {
 		}
 	}
 }
+
+func TestStatusBarShowsSettingsKey(t *testing.T) {
+	m := newTestModel(t, fixture(t), nil, nil)
+	if got := ansi.Strip(m.hints(100)); !strings.Contains(got, ", settings") {
+		t.Errorf("explorer bar = %q", got)
+	}
+	m.pvFocus = true
+	if got := ansi.Strip(m.hints(100)); !strings.Contains(got, ", settings") {
+		t.Errorf("preview bar = %q", got)
+	}
+	m = newTestModel(t, fixture(t), nil, map[string][]string{"settings": {"ctrl+o"}})
+	if got := ansi.Strip(m.hints(100)); !strings.Contains(got, "ctrl+o settings") {
+		t.Errorf("rebound bar = %q", got)
+	}
+}
+
+func TestPanesShowTheirNames(t *testing.T) {
+	m := newTestModel(t, fixture(t), nil, nil)
+	v := ansi.Strip(m.View())
+	for _, name := range []string{"Explorer", "Preview", "Info"} {
+		if !strings.Contains(v, "─ "+name+" ─") {
+			t.Errorf("pane %q has no title in its border:\n%s", name, v)
+		}
+	}
+	for i, l := range strings.Split(m.View(), "\n") {
+		if w := cellWidth(l); w > m.w {
+			t.Errorf("line %d is %d cells wide, terminal is %d", i, w, m.w)
+		}
+	}
+}

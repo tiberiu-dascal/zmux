@@ -52,10 +52,10 @@ func (m *Model) View() string {
 		body = m.centered(m.confirmBox())
 	default:
 		lw, rw, pvH, infoH, bodyH := m.dims()
-		left := m.pane(m.explorerLines(lw-2, bodyH-2), lw, bodyH, !m.pvFocus)
+		left := m.pane("Explorer", m.explorerLines(lw-2, bodyH-2), lw, bodyH, !m.pvFocus)
 		right := lipgloss.JoinVertical(lipgloss.Left,
-			m.pane(m.previewLines(rw-2, pvH-2), rw, pvH, m.pvFocus),
-			m.pane(m.infoLines(rw-2, infoH-2), rw, infoH, false),
+			m.pane("Preview", m.previewLines(rw-2, pvH-2), rw, pvH, m.pvFocus),
+			m.pane("Info", m.infoLines(rw-2, infoH-2), rw, infoH, false),
 		)
 		body = lipgloss.JoinHorizontal(lipgloss.Top, left, right)
 	}
@@ -84,7 +84,8 @@ func (m *Model) centered(box string) string {
 		lipgloss.WithWhitespaceBackground(m.th.Color("background")))
 }
 
-func (m *Model) pane(lines []string, outerW, outerH int, focused bool) string {
+// pane draws lines in a rounded frame with title set into the top border.
+func (m *Model) pane(title string, lines []string, outerW, outerH int, focused bool) string {
 	iw, ih := outerW-2, outerH-2
 	if len(lines) > ih {
 		lines = lines[:ih]
@@ -99,7 +100,26 @@ func (m *Model) pane(lines []string, outerW, outerH int, focused bool) string {
 	if m.opaque {
 		st = st.BorderBackground(m.th.Color("background"))
 	}
-	return st.Render(strings.Join(lines, "\n"))
+	out := st.Render(strings.Join(lines, "\n"))
+	return m.titleTop(out, title, outerW, focused)
+}
+
+// titleTop replaces the top border line of a framed pane with one that carries
+// title. A pane too narrow for the title keeps its plain border.
+func (m *Model) titleTop(framed, title string, outerW int, focused bool) string {
+	label := " " + title + " "
+	if cellWidth(label) > outerW-4 {
+		return framed
+	}
+	border := withBg(lipgloss.NewStyle(), m.th, m.opaque).Foreground(m.th.Color(borderRole(focused)))
+	name := m.st.dim
+	if focused {
+		name = m.st.accent
+	}
+	top := border.Render("╭─") + name.Render(label) +
+		border.Render(strings.Repeat("─", outerW-3-cellWidth(label))+"╮")
+	_, rest, _ := strings.Cut(framed, "\n")
+	return top + "\n" + rest
 }
 
 func borderRole(focused bool) string {
@@ -184,7 +204,7 @@ func (m *Model) previewContent() []string {
 	case pvEmpty:
 		return []string{dim.Render("Nothing selected")}
 	case pvLoading:
-		return []string{dim.Render("Loading…")}
+		return []string{m.loadingLine("Loading…")}
 	case pvNote:
 		return []string{dim.Render(pv.note)}
 	case pvErr:
@@ -319,7 +339,7 @@ func (m *Model) statusBar() string {
 }
 
 // hints lists the keys worth showing in the status bar and keeps as many as
-// fit in w cells. Help and quit are always kept, at the end; the editing keys
+// fit in w cells. Settings, help and quit are kept, at the end; the editing keys
 // before them are dropped first when space runs out.
 func (m *Model) hints(w int) string {
 	var parts, tail []string
@@ -341,7 +361,7 @@ func (m *Model) hints(w int) string {
 	} else if m.pvFocus {
 		add(m.keyHint(keymap.MoveDown)+"/"+m.keyHint(keymap.MoveUp), "scroll")
 		add(m.keyHint(keymap.FocusExplorer), "explorer")
-		tail = append(tail, m.barKeys(m.keyHint(keymap.Help), "help"), m.barKeys(m.keyHint(keymap.Quit), "quit"))
+		tail = m.tailHints()
 	} else {
 		for _, h := range []struct {
 			a    keymap.Action
@@ -355,16 +375,23 @@ func (m *Model) hints(w int) string {
 				add(ks[0], h.text)
 			}
 		}
-		for _, h := range []struct {
-			a    keymap.Action
-			text string
-		}{{keymap.Help, "help"}, {keymap.Quit, "quit"}} {
-			if ks := m.keys.Keys(h.a); len(ks) > 0 {
-				tail = append(tail, m.barKeys(ks[0], h.text))
-			}
-		}
+		tail = m.tailHints()
 	}
 	return m.joinFit(parts, tail, w)
+}
+
+// tailHints are the hints kept at the end of the bar: settings, help and quit.
+func (m *Model) tailHints() []string {
+	var tail []string
+	for _, h := range []struct {
+		a    keymap.Action
+		text string
+	}{{keymap.Settings, "settings"}, {keymap.Help, "help"}, {keymap.Quit, "quit"}} {
+		if ks := m.keys.Keys(h.a); len(ks) > 0 {
+			tail = append(tail, m.barKeys(ks[0], h.text))
+		}
+	}
+	return tail
 }
 
 // joinFit joins the parts, followed by the tail, with the status bar's

@@ -30,6 +30,9 @@ type CreateOpts struct {
 	// written in, before the tool starts. The tool may write a temporary file
 	// there before renaming it, so the folder's total size is what grows.
 	OnOutput func(workDir string)
+	// OnEntry, when set, is called with the path of each entry as the tool
+	// adds it. It may be called from several goroutines at once.
+	OnEntry func(path string)
 }
 
 // SupportsStore reports whether zmux can create f without compression.
@@ -128,7 +131,7 @@ func (r *Registry) Create(ctx context.Context, o CreateOpts) (string, error) {
 		if list != "" {
 			stdin = list
 		}
-		head := []string{"-q", "-r", "-y", "-b", work}
+		head := []string{"-r", "-y", "-b", work}
 		if o.Store {
 			head = append(head, "-0")
 		}
@@ -141,7 +144,7 @@ func (r *Registry) Create(ctx context.Context, o CreateOpts) (string, error) {
 		args = append(append(head, tmp, "--"), names...)
 	case "7z":
 		names = followLinkedDirs(o.Sources, names)
-		head := []string{"a", "-y", "-bd"}
+		head := []string{"a", "-y", "-bd", "-bb1", "-bso1"}
 		if o.Store {
 			head = append(head, "-mx=0")
 		}
@@ -155,10 +158,10 @@ func (r *Registry) Create(ctx context.Context, o CreateOpts) (string, error) {
 		}
 		args = append(append(head, tmp, "--"), names...)
 	case "tar":
-		flag := map[Format]string{Tar: "-cf", TarGz: "-czf", TarBz2: "-cjf", TarXz: "-cJf"}[o.Format]
+		flag := map[Format]string{Tar: "-cvf", TarGz: "-czvf", TarBz2: "-cjvf", TarXz: "-cJvf"}[o.Format]
 		head := []string{flag, tmp}
 		if o.Format == TarZst {
-			head = []string{"--zstd", "-cf", tmp}
+			head = []string{"--zstd", "-cvf", tmp}
 		}
 		var tail []string
 		var err error
@@ -169,7 +172,17 @@ func (r *Registry) Create(ctx context.Context, o CreateOpts) (string, error) {
 	default:
 		return "", fmt.Errorf("cannot create %s with %s", o.Format, b.Tool)
 	}
-	if err := runGroupIn(ctx, parent, stdin, nil, b.Tool, args...); err != nil {
+	var onLine func(string)
+	if o.OnEntry != nil {
+		bsd := b.Kind == "tar" && isBsdtar(b.Tool)
+		kind := b.Kind
+		onLine = func(line string) {
+			if p, ok := parseEntryLine(kind, bsd, line); ok {
+				o.OnEntry(p)
+			}
+		}
+	}
+	if err := runGroupLines(ctx, parent, stdin, onLine, b.Tool, args...); err != nil {
 		return "", redact(err, o.Password)
 	}
 	if err := os.Rename(tmp, final); err != nil {
@@ -314,11 +327,65 @@ func sedReplacement(s string) string {
 	return strings.NewReplacer(`\`, `\\`, "&", `\&`, ",", `\,`).Replace(s)
 }
 
-// SourceSize returns the total size of the regular files that an archive of
-// sources would contain. Folders reached through a symlinked source are
-// followed, as Create does; links inside folders are not counted.
-func SourceSize(ctx context.Context, sources []string) (int64, error) {
-	var total int64
+// parseEntryLine extracts the entry path from a line of a tool's verbose
+// output while it creates an archive. Lines that do not name an entry, such as
+// warnings, are ignored.
+func parseEntryLine(kind string, bsdtar bool, line string) (string, bool) {
+	switch kind {
+	case "zip":
+		for _, pre := range []string{"  adding: ", "updating: "} {
+			if rest, ok := strings.CutPrefix(line, pre); ok {
+				if i := strings.LastIndex(rest, " ("); i > 0 {
+					rest = rest[:i]
+				}
+				return rest, rest != ""
+			}
+		}
+	case "7z":
+		if rest, ok := strings.CutPrefix(line, "+ "); ok {
+			return rest, rest != ""
+		}
+	case "tar":
+		if line == "" || strings.HasPrefix(line, "tar: ") || strings.HasPrefix(line, "bsdtar: ") {
+			return "", false
+		}
+		if bsdtar {
+			line = strings.TrimPrefix(line, "a ")
+		}
+		return line, true
+	}
+	return "", false
+}
+
+// Totals is what Scan finds in the sources of an archive.
+type Totals struct {
+	Bytes int64 // size of the regular files
+	Files int64 // files and links
+	Dirs  int64 // folders, the sources themselves included
+}
+
+// Entries returns the number of entries the creating tool reports: folders
+// are counted only if it names them.
+func (t Totals) Entries(foldersToo bool) int64 {
+	if foldersToo {
+		return t.Files + t.Dirs
+	}
+	return t.Files
+}
+
+// ReportsFolders reports whether the tool that creates f names the folders it
+// adds, not only the files, so that its entry count includes them. 7z lists
+// files only.
+func (r *Registry) ReportsFolders(f Format, password string) bool {
+	b, err := r.resolve(f, OpCreate, password != "")
+	return err != nil || b.Kind != "7z"
+}
+
+// Scan counts what an archive of sources would contain. Folders reached
+// through a symlinked source are followed, as Create does; links inside
+// folders are not followed.
+func Scan(ctx context.Context, sources []string) (Totals, error) {
+	var t Totals
 	for _, s := range sources {
 		root := s
 		if isSymlinkDir(s) {
@@ -326,10 +393,11 @@ func SourceSize(ctx context.Context, sources []string) (int64, error) {
 		}
 		fi, err := os.Stat(root)
 		if err != nil {
-			return 0, err
+			return Totals{}, err
 		}
 		if !fi.IsDir() {
-			total += fi.Size()
+			t.Bytes += fi.Size()
+			t.Files++
 			continue
 		}
 		err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
@@ -339,18 +407,30 @@ func SourceSize(ctx context.Context, sources []string) (int64, error) {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
+			if d.IsDir() {
+				t.Dirs++
+				return nil
+			}
+			t.Files++
 			if d.Type().IsRegular() {
 				fi, err := d.Info()
 				if err != nil {
 					return err
 				}
-				total += fi.Size()
+				t.Bytes += fi.Size()
 			}
 			return nil
 		})
 		if err != nil {
-			return 0, err
+			return Totals{}, err
 		}
 	}
-	return total, nil
+	return t, nil
+}
+
+// SourceSize returns the total size of the regular files that an archive of
+// sources would contain.
+func SourceSize(ctx context.Context, sources []string) (int64, error) {
+	t, err := Scan(ctx, sources)
+	return t.Bytes, err
 }

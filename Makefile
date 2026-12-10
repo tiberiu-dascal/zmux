@@ -1,0 +1,40 @@
+export CGO_ENABLED := 0
+
+BIN  := zmux
+DIST := dist
+PKG  := ./cmd/zmux
+
+.PHONY: all build linux darwin test vet check run install clean help
+
+all: build linux darwin ## Build everything into dist/
+
+help: ## Show targets
+	@grep -E '^[a-z]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-10s %s\n", $$1, $$2}'
+
+build: ## Build for the host into dist/zmux
+	go build -o $(DIST)/$(BIN) $(PKG)
+
+linux: ## Build linux amd64 and arm64
+	GOOS=linux GOARCH=amd64 go build -o $(DIST)/$(BIN)-linux-amd64 $(PKG)
+	GOOS=linux GOARCH=arm64 go build -o $(DIST)/$(BIN)-linux-arm64 $(PKG)
+
+darwin: ## Build macOS amd64 and arm64
+	GOOS=darwin GOARCH=amd64 go build -o $(DIST)/$(BIN)-darwin-amd64 $(PKG)
+	GOOS=darwin GOARCH=arm64 go build -o $(DIST)/$(BIN)-darwin-arm64 $(PKG)
+
+test: ## Run tests
+	go test ./...
+
+vet: ## Run go vet
+	go vet ./...
+
+check: vet test ## Vet and test
+
+run: build ## Build and run
+	$(DIST)/$(BIN)
+
+install: ## Install into $(GOBIN) or $(GOPATH)/bin
+	go install $(PKG)
+
+clean: ## Remove dist/
+	rm -rf $(DIST)

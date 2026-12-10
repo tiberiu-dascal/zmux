@@ -39,3 +39,21 @@ The system SHALL cancel and clean up a running operation before exiting if the u
 #### Scenario: Quit during extract
 - **WHEN** the user quits while extracting
 - **THEN** the operation is cancelled, partial output removed, and the program exits
+
+### Requirement: Trash delete
+The system SHALL move entries to the freedesktop trash (`$XDG_DATA_HOME/Trash`, default `~/.local/share/Trash`) on `d`, using `gio trash` or `trash-put` for files on another filesystem, and SHALL report an error and remove nothing when neither exists.
+
+#### Scenario: Cross-device file without tool
+- **WHEN** a file on another filesystem is trashed and no helper is installed
+- **THEN** an error dialog is shown and the file remains
+
+### Requirement: Themed progress colours
+The system SHALL draw the create progress display with the selected theme's colours: the filled part of the bar and the percentage in the accent colour, the empty part and secondary figures (speed, ETA, elapsed, remaining) muted, the added count in the foreground colour, the current entry in the folder colour when it is a folder and the archive colour otherwise, and "done" in the marked colour. Information SHALL NOT depend on colour alone.
+
+#### Scenario: Theme change
+- **WHEN** the user switches theme and creates an archive
+- **THEN** the progress display uses the new theme's colours
+
+#### Scenario: No colour support
+- **WHEN** the terminal has no colour
+- **THEN** every figure and label is still readable as plain text

@@ -398,7 +398,7 @@ func (m *Model) settingsView() string {
 		lines = append(lines, m.st.err.Render("Unknown settings will be dropped on save: "+strings.Join(m.cfg.Unknown, ", ")))
 	}
 	_, _, _, _, bodyH := m.dims()
-	return m.pane(lines, m.w, bodyH, true)
+	return m.pane("Settings", lines, m.w, bodyH, true)
 }
 
 func (m *Model) row(selected bool, text string) string {
