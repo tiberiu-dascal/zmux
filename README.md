@@ -24,11 +24,13 @@ list are dropped first.
 
 Run `zmux` with no arguments; it starts in the current directory.
 
-## Screenshots
+## Demo
 
 ![zmux demo](assets/demo.gif)
 
 *Browsing, searching, creating and adding to an archive.*
+
+## Screenshots
 
 ![Explorer, preview and info panes](assets/explorer.png)
 
