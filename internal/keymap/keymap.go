@@ -34,10 +34,18 @@ const (
 	Cancel        Action = "cancel"
 	Settings      Action = "settings"
 	Search        Action = "search"
+	ToggleHidden  Action = "toggle_hidden"
+	Sort          Action = "sort"
+	SortReverse   Action = "sort_reverse"
+	Goto          Action = "goto"
+	BookmarkAdd   Action = "bookmark_add"
+	Bookmarks     Action = "bookmarks"
+	Back          Action = "back"
+	Forward       Action = "forward"
 )
 
 // Actions lists every action in help-display order.
-var Actions = []Action{MoveDown, MoveUp, Parent, Enter, First, Last, HalfDown, HalfUp, ToggleMark, Create, Append, Extract, Delete, DeletePerm, FocusExplorer, FocusPreview, Search, Cancel, Help, Settings, Quit}
+var Actions = []Action{MoveDown, MoveUp, Parent, Enter, First, Last, HalfDown, HalfUp, ToggleMark, Create, Append, Extract, Delete, DeletePerm, FocusExplorer, FocusPreview, Search, ToggleHidden, Sort, SortReverse, Goto, BookmarkAdd, Bookmarks, Back, Forward, Cancel, Help, Settings, Quit}
 
 // Defaults are the built-in bindings.
 var Defaults = map[Action][]string{
@@ -58,6 +66,14 @@ var Defaults = map[Action][]string{
 	FocusExplorer: {"e"},
 	FocusPreview:  {"p"},
 	Search:        {"/"},
+	ToggleHidden:  {"."},
+	Sort:          {"s"},
+	SortReverse:   {"S"},
+	Goto:          {"~"},
+	BookmarkAdd:   {"m"},
+	Bookmarks:     {"'"},
+	Back:          {"ctrl+o"},
+	Forward:       {"tab"}, // terminals send ctrl+i as tab
 	Quit:          {"q"},
 	Help:          {"?"},
 	Settings:      {","},

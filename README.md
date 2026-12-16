@@ -88,6 +88,11 @@ Run `zmux` with no arguments; it starts in the current directory.
 | `D` | delete the marked entries (or the one under the cursor) permanently, after a Yes/No dialog that says it cannot be undone. A folder's contents are named in the dialog |
 | `p` / `e` | focus the preview pane / the explorer. On an archive, `p` opens its contents as a tree (see below); elsewhere `j`/`k`/`ctrl+d`/`ctrl+u`/`g`/`G` scroll the preview. The focused pane has an accent border |
 | `/` | search the focused pane by name: the explorer's current folder, or (preview focused) the archive tree |
+| `.` | show or hide hidden files (shown by default) |
+| `s` / `S` | cycle the sort (name, size, time) / reverse the order |
+| `~` | go to a path |
+| `m` / `'` | bookmark the current folder / open the bookmark list |
+| `ctrl+o` / `tab` | previous / next folder in the session history |
 | `ctrl+c` | cancel the running operation (partial output is removed) |
 | `,` | open the settings menu (theme, background, key bindings) |
 | `?` | help (shows effective keys and config warnings) |
@@ -145,6 +150,24 @@ Press `/` with the explorer focused to filter the current folder by name
 to actions. `up`/`down` move, `enter` keeps the filter, `esc` clears it. The
 filter also clears when you change folder or the listing reloads; marks on
 hidden entries are kept. To search inside an archive, press `p` first, then `/`.
+
+## Navigating
+
+- `.` hides or shows entries starting with a dot. They are shown by default;
+  the choice lasts for the session. Marked hidden entries stay marked.
+- `s` cycles the sort through name, size and modification time (largest and
+  newest first), and `S` reverses it. Folders always stay above files. The
+  folder line shows the active sort and `no hidden` when they differ from the
+  defaults; the choice lasts for the session and applies to every folder.
+- `~` opens a path prompt. It accepts absolute paths, `~`, and paths relative
+  to the current folder. A path to a file opens its folder with the cursor on
+  that file. `esc` cancels.
+- `m` bookmarks the current folder and `'` opens the list: `enter` goes there,
+  `d` removes the bookmark. Bookmarks are saved in the config file as
+  `bookmarks = ["/home/me/src"]` (absolute paths).
+- `ctrl+o` goes back to the previous folder (with the cursor where you left
+  it) and `tab` goes forward again. Terminals send `ctrl+i` as `tab`, which is
+  why forward is `tab`.
 
 ## Browsing and searching an archive
 
@@ -245,8 +268,8 @@ half_page_down = "ctrl+f"
 
 Actions: `move_down`, `move_up`, `parent`, `enter`, `first`, `last`,
 `half_page_down`, `half_page_up`, `toggle_mark`, `create`, `append`, `extract`,
-`delete`, `delete_permanent`, `focus_explorer`, `focus_preview`, `search`, `cancel`, `help`, `settings`,
-`quit`. An empty list (`extract = []`) leaves an action unbound.
+`delete`, `delete_permanent`, `focus_explorer`, `focus_preview`, `search`, `toggle_hidden`, `sort`, `sort_reverse`, `goto`, `bookmark_add`,
+`bookmarks`, `back`, `forward`, `cancel`, `help`, `settings`, `quit`. An empty list (`extract = []`) leaves an action unbound.
 
 Key syntax: a single character (`j`, `G`, `?`), a named key (`enter`, `space`,
 `tab`, `esc`, `up`, `down`, `left`, `right`, `home`, `end`, `pgup`, `pgdown`,

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"sync"
 
@@ -23,6 +24,8 @@ type Config struct {
 	// Opaque paints the theme background; by default the terminal's own
 	// background (and any transparency) shows through.
 	Opaque bool
+	// Bookmarks are absolute folder paths, in the order they were added.
+	Bookmarks []string
 	// Unknown lists top-level settings zmux does not understand; they are
 	// dropped when settings are saved.
 	Unknown []string
@@ -78,6 +81,21 @@ func Parse(text string) (Config, []string) {
 				cfg.Opaque = !b
 			} else {
 				warns = append(warns, "config: \"transparent_background\" must be true or false; ignored")
+			}
+		case "bookmarks":
+			list, err := stringList(raw[k])
+			if err != nil {
+				warns = append(warns, fmt.Sprintf("config: \"bookmarks\": %v; ignored", err))
+				continue
+			}
+			for _, b := range list {
+				switch {
+				case !filepath.IsAbs(b):
+					warns = append(warns, fmt.Sprintf("config: bookmark %q is not an absolute path; ignored", b))
+				case slices.Contains(cfg.Bookmarks, filepath.Clean(b)):
+				default:
+					cfg.Bookmarks = append(cfg.Bookmarks, filepath.Clean(b))
+				}
 			}
 		case "keys":
 			tbl, ok := raw[k].(map[string]any)
@@ -143,6 +161,7 @@ func sortedKeys[V any](m map[string]V) []string {
 
 type fileFormat struct {
 	Theme       string            `toml:"theme,omitempty"`
+	Bookmarks   []string          `toml:"bookmarks,omitempty"`
 	Transparent bool              `toml:"transparent_background"`
 	Keys        map[string]any    `toml:"keys,omitempty"`
 	Overrides   map[string]string `toml:"theme_overrides,omitempty"`
@@ -161,7 +180,7 @@ func Save(path string, cfg Config) error {
 	if path == "" {
 		return errNoPath
 	}
-	f := fileFormat{Theme: cfg.Theme, Transparent: !cfg.Opaque, Overrides: cfg.ThemeOverrides}
+	f := fileFormat{Theme: cfg.Theme, Transparent: !cfg.Opaque, Overrides: cfg.ThemeOverrides, Bookmarks: cfg.Bookmarks}
 	if len(cfg.Keys) > 0 {
 		f.Keys = map[string]any{}
 		for a, ks := range cfg.Keys {

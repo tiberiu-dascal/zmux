@@ -50,6 +50,8 @@ const (
 	modeSettings
 	modePassword
 	modeNotice
+	modeGoto
+	modeBookmarks
 )
 
 type operation struct {
@@ -79,6 +81,7 @@ type Model struct {
 	all     []fs.Entry // the whole folder; entries is the part matching the search
 	entries []fs.Entry
 	ex      exSearch
+	nav     navState
 	cursor  int
 	offset  int
 	marks   map[string]bool
@@ -104,6 +107,8 @@ type Model struct {
 	quitAfterOp bool
 
 	cp   createPrompt
+	gt   gotoPrompt
+	bm   bookmarkList
 	app  appendPrompt
 	ap   appendFlow
 	pw   pwPrompt
@@ -131,6 +136,7 @@ func New(opt Options) *Model {
 	if err := m.load(m.cwd, ""); err != nil {
 		m.setErr(err.Error())
 	}
+	m.nav.hist = []histEntry{{dir: m.cwd}}
 	if len(m.warnings) > 0 && m.status == "" {
 		m.setErr(fmt.Sprintf("%d config warning(s) - press %s for details", len(m.warnings), m.keyHint(keymap.Help)))
 	}
@@ -169,11 +175,12 @@ func (m *Model) load(dir, selectName string) error {
 		// drop them rather than let a later delete or create act on them.
 		clear(m.marks)
 	}
-	m.cwd, m.all, m.entries = dir, es, es
+	m.cwd, m.all = dir, es
 	m.ex = exSearch{}
+	m.entries = m.listed("")
 	m.cursor, m.offset = 0, 0
 	if selectName != "" {
-		for i, e := range es {
+		for i, e := range m.entries {
 			if e.Name == selectName {
 				m.cursor = i
 				break
@@ -323,6 +330,10 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.updatePassword(msg)
 		case modeNotice:
 			return m, m.updateNotice(msg)
+		case modeGoto:
+			return m, m.updateGoto(msg)
+		case modeBookmarks:
+			return m, m.updateBookmarks(msg)
 		case modeHelp:
 			m.mode = modeNormal
 			return m, nil
@@ -417,6 +428,21 @@ func (m *Model) handleKey(key string) tea.Cmd {
 		return m.askDelete(false)
 	case keymap.DeletePerm:
 		return m.askDelete(true)
+	case keymap.ToggleHidden, keymap.Sort, keymap.SortReverse:
+		if m.pvFocus {
+			return nil
+		}
+		return m.changeListing(action)
+	case keymap.Goto:
+		m.openGoto()
+	case keymap.BookmarkAdd:
+		m.addBookmark()
+	case keymap.Bookmarks:
+		m.openBookmarks()
+	case keymap.Back:
+		return m.history(-1)
+	case keymap.Forward:
+		return m.history(1)
 	case keymap.Help:
 		m.mode = modeHelp
 	case keymap.Settings:
@@ -477,7 +503,7 @@ func (m *Model) goParent() tea.Cmd {
 		return nil
 	}
 	from := filepath.Base(m.cwd)
-	if err := m.load(parent, from); err != nil {
+	if err := m.visit(parent, from); err != nil {
 		m.showErr("Cannot open folder", err.Error())
 		return nil
 	}
@@ -502,7 +528,7 @@ func (m *Model) enter() tea.Cmd {
 		m.setStatus("Not a directory - use " + m.keyHint(keymap.Extract) + " to extract archives")
 		return nil
 	}
-	if err := m.load(e.Path, ""); err != nil {
+	if err := m.visit(e.Path, ""); err != nil {
 		m.showErr("Cannot open folder", err.Error())
 		return nil
 	}

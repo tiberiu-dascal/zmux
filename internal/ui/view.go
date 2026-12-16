@@ -50,6 +50,10 @@ func (m *Model) View() string {
 		body = m.centered(m.passwordBox())
 	case modeNotice:
 		body = m.centered(m.noticeBox())
+	case modeGoto:
+		body = m.centered(m.gotoBox())
+	case modeBookmarks:
+		body = m.centered(m.bookmarksBox())
 	case modeConfirm:
 		body = m.centered(m.confirmBox())
 	default:
@@ -132,11 +136,18 @@ func borderRole(focused bool) string {
 }
 
 func (m *Model) explorerLines(iw, ih int) []string {
-	lines := []string{m.st.accent.Render(fitLeft(printable(m.cwd), iw))}
+	head := m.st.accent.Render(fitLeft(printable(m.cwd), iw))
+	if tag := m.listingTag(); tag != "" {
+		head = m.st.accent.Render(fitLeft(printable(m.cwd), max(1, iw-cellWidth(tag)-1))) + " " + m.st.dim.Render(tag)
+	}
+	lines := []string{head}
 	if m.exHeader() > 0 {
 		lines = append(lines, m.explorerSearchLine())
 	}
 	if len(m.entries) == 0 {
+		if len(m.all) > 0 && m.ex.filter == "" && !m.ex.searching {
+			return append(lines, m.st.dim.Render("No visible entries (hidden files are hidden)"))
+		}
 		if len(m.all) > 0 {
 			return append(lines, m.st.dim.Render("No matches"))
 		}
@@ -438,15 +449,38 @@ func (m *Model) helpBox() string {
 		keymap.HalfDown: "half page down", keymap.HalfUp: "half page up", keymap.ToggleMark: "toggle mark",
 		keymap.Create: "create archive", keymap.Append: "add marked files to an existing archive", keymap.Extract: "extract archive / selected entry", keymap.Delete: "move to trash", keymap.DeletePerm: "delete permanently",
 		keymap.FocusExplorer: "focus explorer", keymap.FocusPreview: "focus preview (browse archive)", keymap.Search: "search the focused pane", keymap.Cancel: "cancel operation",
+		keymap.ToggleHidden: "show or hide hidden files", keymap.Sort: "cycle sort: name, size, time", keymap.SortReverse: "reverse the sort order",
+		keymap.Goto: "go to a path", keymap.BookmarkAdd: "bookmark this folder", keymap.Bookmarks: "open bookmarks",
+		keymap.Back: "previous folder", keymap.Forward: "next folder",
 		keymap.Help: "this help", keymap.Settings: "settings menu", keymap.Quit: "quit",
 	}
 	lines := []string{m.st.accent.Render("zmux - key bindings"), ""}
+	var rows []string
 	for _, a := range keymap.Actions {
 		keys := strings.Join(m.keys.Keys(a), ", ")
 		if keys == "" {
 			keys = "(unbound)"
 		}
-		lines = append(lines, fmt.Sprintf("%-22s %s", keys, desc[a]))
+		rows = append(rows, fmt.Sprintf("%-16s %s", keys, desc[a]))
+	}
+	extra := 3 + 2 // title and spacer, footer and its spacer, modal borders
+	if len(m.warnings) > 0 {
+		extra += 2 + len(m.warnings)
+	}
+	if len(rows)+extra+2 <= m.h {
+		lines = append(lines, rows...)
+	} else {
+		// Too tall for the terminal: two columns, each cut to fit.
+		half := (len(rows) + 1) / 2
+		cw := max(10, (m.w-10)/2)
+		for i := 0; i < half; i++ {
+			l := fit(rows[i], cw)
+			l += strings.Repeat(" ", max(0, cw-cellWidth(l)))
+			if i+half < len(rows) {
+				l += "  " + fit(rows[i+half], cw)
+			}
+			lines = append(lines, l)
+		}
 	}
 	if len(m.warnings) > 0 {
 		lines = append(lines, "", m.st.err.Render("Config warnings:"))

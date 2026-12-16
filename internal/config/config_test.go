@@ -127,3 +127,30 @@ func TestUnknownSettingsReported(t *testing.T) {
 		t.Errorf("Unknown = %v", cfg.Unknown)
 	}
 }
+
+func TestBookmarksParseAndRoundTrip(t *testing.T) {
+	cfg, warns := Parse("bookmarks = [\"/a/b\", \"rel\", \"/a/b/\", \"/c\"]\n")
+	if len(cfg.Bookmarks) != 2 || cfg.Bookmarks[0] != "/a/b" || cfg.Bookmarks[1] != "/c" {
+		t.Errorf("bookmarks %v", cfg.Bookmarks)
+	}
+	if len(warns) != 1 {
+		t.Errorf("warnings %v, want one for the relative path", warns)
+	}
+	if _, warns := Parse("bookmarks = 3\n"); len(warns) != 1 {
+		t.Errorf("non-list value: warnings %v", warns)
+	}
+	path := filepath.Join(t.TempDir(), "config.toml")
+	if err := Save(path, Config{Theme: "gruvbox", Bookmarks: cfg.Bookmarks}); err != nil {
+		t.Fatal(err)
+	}
+	out, warns := Load(path)
+	if len(warns) != 0 || len(out.Bookmarks) != 2 || out.Theme != "gruvbox" {
+		t.Errorf("round trip: %+v %v", out, warns)
+	}
+	if err := Save(path, Config{}); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(path); strings.Contains(string(data), "bookmarks") {
+		t.Error("bookmarks must not be written when empty")
+	}
+}

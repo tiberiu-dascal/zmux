@@ -3,7 +3,9 @@ package fs
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestListOrdersDirsFirst(t *testing.T) {
@@ -40,5 +42,40 @@ func TestListUnreadable(t *testing.T) {
 	defer os.Chmod(dir, 0o755)
 	if _, err := (Local{}).List(dir); err == nil {
 		t.Fatal("expected permission error")
+	}
+}
+
+func TestSortKeysAndReverse(t *testing.T) {
+	now := time.Now()
+	es := []Entry{
+		{Name: "small.txt", Size: 1, ModTime: now.Add(-time.Hour)},
+		{Name: "Big.txt", Size: 100, ModTime: now.Add(-2 * time.Hour)},
+		{Name: "new.txt", Size: 10, ModTime: now},
+		{Name: "dir", IsDir: true},
+	}
+	names := func(k SortKey, rev bool) string {
+		var out []string
+		for _, e := range Sort(es, k, rev) {
+			out = append(out, e.Name)
+		}
+		return strings.Join(out, " ")
+	}
+	for _, c := range []struct {
+		k    SortKey
+		rev  bool
+		want string
+	}{
+		{SortName, false, "dir Big.txt new.txt small.txt"},
+		{SortName, true, "dir small.txt new.txt Big.txt"},
+		{SortSize, false, "dir Big.txt new.txt small.txt"},
+		{SortSize, true, "dir small.txt new.txt Big.txt"},
+		{SortTime, false, "dir new.txt small.txt Big.txt"},
+	} {
+		if got := names(c.k, c.rev); got != c.want {
+			t.Errorf("key %v rev %v: %s, want %s", c.k, c.rev, got, c.want)
+		}
+	}
+	if es[0].Name != "small.txt" {
+		t.Error("Sort must not modify its input")
 	}
 }

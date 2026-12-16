@@ -33,17 +33,7 @@ func (m *Model) applyFilter(filter string) tea.Cmd {
 		keep = e.Path
 	}
 	m.ex.filter = filter
-	if filter == "" {
-		m.entries = m.all
-	} else {
-		f := strings.ToLower(filter)
-		m.entries = make([]fs.Entry, 0, len(m.all))
-		for _, e := range m.all {
-			if strings.Contains(strings.ToLower(e.Name), f) {
-				m.entries = append(m.entries, e)
-			}
-		}
-	}
+	m.entries = m.listed(filter)
 	m.cursor, m.offset = 0, 0
 	for i, e := range m.entries {
 		if e.Path == keep {
@@ -53,6 +43,29 @@ func (m *Model) applyFilter(filter string) tea.Cmd {
 	}
 	m.ensureVisible()
 	return m.cursorChanged()
+}
+
+// listed returns the entries of m.all that are shown: hidden files left out
+// when they are hidden, sorted as chosen, and matching the name filter.
+func (m *Model) listed(filter string) []fs.Entry {
+	es := m.all
+	if m.nav.sortKey != fs.SortName || m.nav.sortRev {
+		es = fs.Sort(es, m.nav.sortKey, m.nav.sortRev)
+	}
+	if !m.nav.hideDot && filter == "" {
+		return es
+	}
+	f := strings.ToLower(filter)
+	out := make([]fs.Entry, 0, len(es))
+	for _, e := range es {
+		if m.nav.hideDot && strings.HasPrefix(e.Name, ".") {
+			continue
+		}
+		if filter == "" || strings.Contains(strings.ToLower(e.Name), f) {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 func (m *Model) startExplorerSearch() {
