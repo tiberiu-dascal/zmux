@@ -298,6 +298,20 @@ make help        # list all targets
 (CI workflow) and replaces the **Latest build (main)** pre-release on GitHub with
 fresh linux and macOS binaries (amd64 and arm64) and a `checksums.txt`.
 
+### Releasing
+
+Pushing a version tag updates the Homebrew formula in
+[`tiberiu-dascal/homebrew-tap`](https://github.com/tiberiu-dascal/homebrew-tap)
+(Homebrew workflow), after which `brew upgrade zmux` installs it:
+
+```
+git tag v0.2.0 && git push origin v0.2.0
+```
+
+The workflow needs a repository secret `TAP_TOKEN`: a token with write access
+to the tap repository (contents: read and write). Without a tagged release,
+`brew install --HEAD tiberiu-dascal/tap/zmux` builds the current `main`.
+
 Binaries are built with `CGO_ENABLED=0`, as `go build -o dist/zmux ./cmd/zmux`
 would. They go in `dist/`, which is git-ignored.
 
